@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Final
 
 from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices, QResizeEvent
+from PyQt6.QtGui import QDesktopServices, QImageReader, QResizeEvent
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -87,6 +87,27 @@ _OUTER_MARGIN: Final[int] = 20
 # Sprint 69 / Bug 3: kleiner Sicherheitspuffer für `_content_min_width()`
 # (Details im Docstring dort).
 _WIDTH_SAFETY_BUFFER: Final[int] = 8
+# Damit vom Projekt-Ordner mehr als nur das Pfadende sichtbar ist.
+_ENGAGEMENTS_DIR_MIN_WIDTH: Final[int] = 320
+
+# Das AuditTrail-PDF ist A4 quer; ein Bild im Hochformat wird in
+# `pdf_report._draw_background` seitenverhältnistreu verkleinert und mittig
+# gesetzt – seine Fußzeile überlagert dann die Fußzeile des Reports.
+_BRIEFPAPIER_FORMAT_HINT: Final[str] = (
+    "Empfohlen: A4 Querformat (z. B. 3508 × 2480 px oder einseitiges PDF im Querformat)"
+)
+_BRIEFPAPIER_PORTRAIT_HINT: Final[str] = (
+    "Das Briefpapier ist im Hochformat, der Report im Querformat. Es wird verkleinert dargestellt."
+)
+
+
+def _is_portrait_image(path: Path) -> bool:
+    """True, wenn `path` ein lesbares Bild ist, das höher als breit ist.
+
+    Liest nur den Header (keine Dekodierung). PDFs und unlesbare Dateien → False.
+    """
+    size = QImageReader(str(path)).size()
+    return size.isValid() and size.height() > size.width()
 
 
 def _select_combo_by_key(combo: QComboBox, key: str, fallback_key: str) -> None:
@@ -233,17 +254,24 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         form.setSpacing(10)
+        # Der macOS-Stil hält Felder sonst bei ihrer Size-Hint
+        # (`FieldsStayAtSizeHint`) – der Projekt-Ordner bliebe schmal.
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._general_form = form
 
         self._auditor_name = QLineEdit(current.default_auditor_name)
         self._auditor_name.setPlaceholderText("z. B. Anna Auditorin")
         form.addRow("Standard-Auditor-Name", self._auditor_name)
 
         self._engagements_dir = QLineEdit(str(current.engagements_dir))
+        self._engagements_dir.setMinimumWidth(_ENGAGEMENTS_DIR_MIN_WIDTH)
+        self._engagements_dir.setToolTip(self._engagements_dir.text())
+        self._engagements_dir.textChanged.connect(self._engagements_dir.setToolTip)
         browse = QPushButton("Auswählen…")
         mark_secondary(browse)
         browse.clicked.connect(self._on_browse_engagements_dir)
         row = QHBoxLayout()
-        row.addWidget(self._engagements_dir)
+        row.addWidget(self._engagements_dir, stretch=1)
         row.addWidget(browse)
         wrapper = QWidget()
         wrapper.setLayout(row)
@@ -351,6 +379,17 @@ class SettingsDialog(QDialog):
         path_wrapper = QWidget()
         path_wrapper.setLayout(path_row)
         group_layout.addWidget(path_wrapper)
+
+        self._briefpapier_format_hint = _WrappingHintLabel(_BRIEFPAPIER_FORMAT_HINT)
+        self._briefpapier_format_hint.setStyleSheet(f"color: {BDO_GREY};")
+        group_layout.addWidget(self._briefpapier_format_hint)
+        # Nicht blockierend: Speichern bleibt erlaubt.
+        self._briefpapier_portrait_hint = _WrappingHintLabel(_BRIEFPAPIER_PORTRAIT_HINT)
+        self._briefpapier_portrait_hint.setStyleSheet(f"color: {WARNING_COLOR};")
+        group_layout.addWidget(self._briefpapier_portrait_hint)
+        self._custom_briefpapier.textChanged.connect(self._update_briefpapier_portrait_hint)
+        self._radio_custom.toggled.connect(self._update_briefpapier_portrait_hint)
+        self._update_briefpapier_portrait_hint()
 
         preview_button = QPushButton("Vorschau anzeigen")
         mark_secondary(preview_button)
@@ -504,6 +543,11 @@ class SettingsDialog(QDialog):
         )
         self._sync_hint.setText(hint or "")
         self._sync_hint.setVisible(hint is not None)
+
+    def _update_briefpapier_portrait_hint(self) -> None:
+        text = self._custom_briefpapier.text().strip()
+        portrait = self._radio_custom.isChecked() and bool(text) and _is_portrait_image(Path(text))
+        self._briefpapier_portrait_hint.setVisible(portrait)
 
     def _on_browse_engagements_dir(self) -> None:
         start = self._engagements_dir.text() or str(self._initial.engagements_dir)

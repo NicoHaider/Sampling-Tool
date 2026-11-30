@@ -31,6 +31,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -580,7 +581,7 @@ def _build_statistics(events: list[AuditEvent]) -> list[Any]:
         rows.append([event_type, str(count)])
     rows.append(["Gesamt", str(len(events))])
 
-    table = Table(rows, colWidths=[60 * mm, 30 * mm])
+    table = Table(rows, colWidths=[60 * mm, 30 * mm], repeatRows=1)
     table.setStyle(
         TableStyle(
             [
@@ -599,7 +600,9 @@ def _build_statistics(events: list[AuditEvent]) -> list[Any]:
             ]
         )
     )
-    return [Spacer(1, 8 * mm), Paragraph("Statistiken", heading), table]
+    # KeepTogether: sonst bleiben Überschrift und Tabellenkopf allein am
+    # Seitenende stehen und die Zeilen wandern auf die nächste Seite.
+    return [Spacer(1, 8 * mm), KeepTogether([Paragraph("Statistiken", heading), table])]
 
 
 # ---------------------------------------------------------------------------
