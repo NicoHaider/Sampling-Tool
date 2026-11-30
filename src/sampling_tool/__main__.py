@@ -30,7 +30,7 @@ def main() -> int:
 
     # Sprint 99: vor dem ersten matplotlib-Import. Nicht im Selbsttest – der
     # schreibt nur in sein eigenes Temp-Verzeichnis.
-    mpl_cache.use_persistent_font_cache()
+    font_cache_dir = mpl_cache.use_persistent_font_cache()
 
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QGuiApplication
@@ -71,6 +71,8 @@ def main() -> int:
     log_path = configure_logging(settings.log_level)
     install_excepthook()
     logger.info("Sampling-Tool gestartet (Log-Datei: %s)", log_path)
+    if font_cache_dir is not None:
+        logger.info("matplotlib font cache: %s", font_cache_dir)
 
     # Sprint 85 / A: vor dem ersten Dialog (der Erst-Einrichtung), sonst sieht
     # ein neuer Anwender dort noch englische Knöpfe. Nach `configure_logging`,
