@@ -24,7 +24,6 @@ from PyQt6.QtWidgets import (
     QStatusBar,
     QTabWidget,
     QToolBar,
-    QWidget,
 )
 
 from sampling_tool.config import (

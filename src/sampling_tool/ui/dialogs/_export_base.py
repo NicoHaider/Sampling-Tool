@@ -31,7 +31,6 @@ from sampling_tool.config import (
     BDO_DARK_GREY,
     WARNING_COLOR,
     build_export_filename,
-    export_date_token,
     export_id_token,
     local_export_now,
 )
