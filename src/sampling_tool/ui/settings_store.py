@@ -36,11 +36,6 @@ DEFAULT_LOG_LEVEL: Final[str] = "INFO"
 FEATURE_FILTER: Final[str] = "filter"
 FEATURE_CLUSTER: Final[str] = "cluster"
 FEATURE_STRATIFIED: Final[str] = "stratified"
-SAMPLING_FEATURE_KEYS: Final[tuple[str, ...]] = (
-    FEATURE_FILTER,
-    FEATURE_CLUSTER,
-    FEATURE_STRATIFIED,
-)
 
 # Kennungen der persistenten Panel-Toggles (Dashboard / Audit-Trail) – ebenfalls
 # im „Ansicht"-Menü geführt, mappen aber auf die bestehenden show_*-Flags.
