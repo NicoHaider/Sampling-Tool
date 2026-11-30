@@ -426,10 +426,6 @@ class MainWindow(QMainWindow):
 
     # ---- Accessors (für Tests) ----------------------------------------
 
-    def workspace_widget(self) -> QWidget:
-        """Workspace-Container (interner Splitter)."""
-        return self._workspace
-
     def data_table(self) -> DataTableView:
         """Datentabelle (Tests)."""
         return self._data_table
