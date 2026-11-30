@@ -112,6 +112,7 @@ def _run_fresh(body: str, tmp_path: Path, mpl_cache: Path) -> dict[str, Any]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         timeout=120,
         env=env,
         cwd=tmp_path,

@@ -152,7 +152,26 @@ def _check_matplotlib(_tmp: Path) -> str:
     png = render_bar_chart_bytes(["A", "B"], [1.0, 2.0], title="Selbsttest")
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("matplotlib hat kein PNG erzeugt")
+    _check_font_cache_is_relocatable(Path(matplotlib.get_cachedir()))
     return f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte"
+
+
+def _check_font_cache_is_relocatable(cache_dir: Path) -> None:
+    """Der Font-Cache nennt die mitgelieferte Schrift relativ zum Datenordner.
+
+    Darauf baut der dauerhafte Cache der App (`mpl_cache.py`): stünde dort ein
+    absoluter Pfad, zeigte der Cache nach einem Update oder Verschieben des
+    Programmordners ins Leere.
+    """
+    caches = sorted(cache_dir.glob("fontlist-*.json"))
+    if not caches:
+        raise RuntimeError(f"kein Font-Cache unter {cache_dir}")
+    entries = json.loads(caches[-1].read_text(encoding="utf-8")).get("ttflist", [])
+    bundled = [e["fname"] for e in entries if Path(e["fname"]).name == "DejaVuSans.ttf"]
+    if not bundled:
+        raise RuntimeError("DejaVuSans.ttf fehlt im Font-Cache")
+    if any(Path(fname).is_absolute() for fname in bundled):
+        raise RuntimeError(f"Font-Cache nennt die mitgelieferte Schrift absolut: {bundled}")
 
 
 def _check_xlsx_roundtrip(_tmp: Path) -> str:

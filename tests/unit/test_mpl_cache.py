@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sampling_tool import mpl_cache
+from sampling_tool import __version__, mpl_cache
 
 pytestmark = pytest.mark.unit
 
@@ -37,7 +37,7 @@ class TestPersistentFontCache:
         self, cache_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
-        expected = cache_root / "matplotlib"
+        expected = cache_root / "matplotlib" / __version__
         assert mpl_cache.use_persistent_font_cache() == expected
         assert expected.is_dir()
         assert os.environ["MPLCONFIGDIR"] == str(expected)
@@ -58,3 +58,31 @@ class TestPersistentFontCache:
         assert mpl_cache.use_persistent_font_cache() is None
         assert os.environ["MPLCONFIGDIR"] == "vorher"
         assert not cache_root.exists()
+
+    def test_nicht_beschreibbarer_ordner_laesst_alles_wie_es_war(
+        self, cache_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        monkeypatch.setattr(os, "access", lambda _path, _mode: False)
+        assert mpl_cache.use_persistent_font_cache() is None
+        assert os.environ["MPLCONFIGDIR"] == "vorher"
+
+    def test_alte_sperrdatei_wird_entfernt_frische_bleibt(
+        self, cache_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        cache_dir = cache_root / "matplotlib" / __version__
+        cache_dir.mkdir(parents=True)
+        stale = cache_dir / "fontlist-v390.json.matplotlib-lock"
+        fresh = cache_dir / "andere.json.matplotlib-lock"
+        cache_file = cache_dir / "fontlist-v390.json"
+        for path in (stale, fresh, cache_file):
+            path.write_text("x", encoding="utf-8")
+        old = stale.stat().st_mtime - 3600
+        os.utime(stale, (old, old))
+        os.utime(cache_file, (old, old))
+
+        assert mpl_cache.use_persistent_font_cache() == cache_dir
+        assert not stale.exists()
+        assert fresh.exists()
+        assert cache_file.exists()

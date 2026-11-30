@@ -114,6 +114,7 @@ def run_once(settings_dir: Path) -> dict[str, Any]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         env=_child_env(settings_dir),
         check=False,
     )
@@ -156,6 +157,7 @@ def run_importtime(settings_dir: Path, top: int) -> list[dict[str, Any]]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         env=_child_env(settings_dir),
         check=False,
     )
@@ -182,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=int, default=20, help="Zeilen der importtime-Tabelle")
     parser.add_argument("--json", type=Path, default=None, help="Ergebnis zusätzlich als JSON")
     args = parser.parse_args(argv)
+    if args.runs < 1:
+        parser.error("--runs muss mindestens 1 sein")
 
     with tempfile.TemporaryDirectory(prefix="bench-startup-") as tmp:
         settings_dir = Path(tmp)

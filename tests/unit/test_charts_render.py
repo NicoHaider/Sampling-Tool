@@ -83,6 +83,7 @@ def _render(tmp_path: Path, name: str, data_dir: Path | None) -> dict[str, Any]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         timeout=300,
         env=env,
         cwd=tmp_path,
