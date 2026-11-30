@@ -9,6 +9,11 @@ Connection-Thread-Safety: Tasks, die in die SQLite-DB schreiben, öffnen
 eine eigene `Database`-Instanz im Worker-Thread (siehe `ExcelImportTask`).
 Damit gibt es keinen Shared-Connection-State zwischen Threads. WAL-Mode
 erlaubt parallele Reader (Main-Thread) + 1 Writer (Worker).
+
+Die Export-Module (`io.exporter`, `io.html_report`, `io.multi_report_exporter`,
+`io.pdf_report`) werden erst in `run()` importiert (Sprint 99): dieses Modul
+lädt beim App-Start, openpyxl, jinja2, reportlab und pypdf braucht erst der
+jeweilige Export.
 """
 
 from __future__ import annotations
@@ -22,11 +27,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from sampling_tool.audit.logger import AuditLogger
 from sampling_tool.core.cancellation import CancellationToken, OperationCancelled
-from sampling_tool.io.exporter import ExcelExporter, ExportError
-from sampling_tool.io.html_report import HtmlReportGenerator
 from sampling_tool.io.importer import ExcelImporter, ImportProbe, ImportStats
-from sampling_tool.io.multi_report_exporter import MultiSheetReportExporter
-from sampling_tool.io.pdf_report import AuditTrailPDF
 from sampling_tool.persistence.database import Database
 from sampling_tool.persistence.repositories import AuditRepo, DatasetRepo, SampleRepo
 from sampling_tool.ui.controllers.sampling_paths import (
@@ -305,6 +306,8 @@ class SampleExportTask:
     population_predates_basis: bool = False
 
     def run(self, progress: ProgressReporter, cancellation: CancellationToken) -> Path:
+        from sampling_tool.io.exporter import ExcelExporter, ExportError
+
         cancellation.raise_if_cancelled()
         progress.report(0, 1)
         db = Database(self.db_path)
@@ -356,6 +359,8 @@ class AuditPdfExportTask:
     company: BdoCompany | None = None
 
     def run(self, progress: ProgressReporter, cancellation: CancellationToken) -> Path:
+        from sampling_tool.io.pdf_report import AuditTrailPDF
+
         cancellation.raise_if_cancelled()
         progress.report(0, 1)
         # reportlab hat keinen Mid-Render-Cancel-Point. Wir prüfen nur
@@ -390,6 +395,8 @@ class ExcelReportTask:
     sampling_details_by_sample: dict[int, dict[str, Any]] | None = None
 
     def run(self, progress: ProgressReporter, cancellation: CancellationToken) -> Path:
+        from sampling_tool.io.multi_report_exporter import MultiSheetReportExporter
+
         cancellation.raise_if_cancelled()
         progress.report(0, 1)
         MultiSheetReportExporter().export(
@@ -423,6 +430,8 @@ class HtmlReportTask:
     sampling_details_by_sample: dict[int, dict[str, Any]] | None = None
 
     def run(self, progress: ProgressReporter, cancellation: CancellationToken) -> Path:
+        from sampling_tool.io.html_report import HtmlReportGenerator
+
         cancellation.raise_if_cancelled()
         progress.report(0, 1)
         HtmlReportGenerator().render(

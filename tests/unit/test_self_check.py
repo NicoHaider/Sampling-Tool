@@ -30,6 +30,7 @@ _EXPECTED_CHECKS = (
     "reportlab",
     "matplotlib",
     "xlsx",
+    "reports",
     "rng",
     "pyqt6",
 )
