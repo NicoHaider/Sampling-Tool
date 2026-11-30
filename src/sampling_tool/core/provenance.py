@@ -23,7 +23,6 @@ from sampling_tool.config import (
     LEGACY_DERIVED_FILTER_POPULATION_NOTES,
     LEGACY_FILTER_POPULATION_NOTE,
     METHOD_LABELS,
-    PARENT_RELATION_LABELS,
     PARENT_RELATION_TEXTS,
     STRATIFY_MODE_LABELS,
 )
@@ -138,14 +137,6 @@ class SamplingProvenance:
     def filter_text(self) -> str:
         """„Kostenstelle = „Vertrieb“ UND Betrag ≥ 1000", ohne Filter `"—"` (Sprint 92/93)."""
         return format_filters(self.filters)
-
-    @property
-    def parent_relation_label(self) -> str | None:
-        """Kurzform der Ableitung („eingeschränkt"/„Nachstichprobe"), `None` ohne
-        erfasste Ableitung. Unbekannte Werte erscheinen roh."""
-        if self.parent_relation is None:
-            return None
-        return PARENT_RELATION_LABELS.get(self.parent_relation, self.parent_relation)
 
     @property
     def derivation_text(self) -> str:
