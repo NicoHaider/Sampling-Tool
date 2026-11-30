@@ -101,7 +101,11 @@ def safe_row(ws: Worksheet, values: Iterable[Any]) -> list[Any]:
     """
     normalized = [safe_cell_value(v) for v in values]
     ws.append(normalized)
-    row_idx = ws.max_row
+    # Nicht `ws.max_row`: das ist bei openpyxl `max()` über alle bisherigen
+    # Zellen, der Export wuchs damit quadratisch (25.000 Zeilen: 66 s).
+    # `append` schreibt in `_current_row + 1` und setzt den Zähler; `ws.cell()`
+    # hält ihn nach. Festgehalten in `TestSafeRowRowIndexUnchanged`.
+    row_idx = ws._current_row
     for col_idx, value in enumerate(normalized, start=1):
         if is_dangerous(value):
             ws.cell(row=row_idx, column=col_idx).data_type = TYPE_STRING
