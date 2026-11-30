@@ -212,7 +212,7 @@ verändert).
 | Zeilen in `src/` | 25.446 | 25.552 | +106 |
 | Excel-Export der Stichprobe, 25.000 Zeilen (Median von 3) | 65,8 s | 2,25 s | Faktor 29 |
 | Excel-Export der Stichprobe, 1.000 Zeilen | 183 ms | 87 ms | Faktor 2,1 |
-| Tests gesammelt / übersprungen (macOS) | 2.822 / 0 | 2.924 / 0 | +102 |
+| Tests gesammelt / übersprungen (macOS) | 2.822 / 0 | 2.929 / 0 | +107 |
 
 Anmerkungen zu den Zahlen:
 
@@ -222,7 +222,7 @@ Anmerkungen zu den Zahlen:
 - **Zeilen in `src/`:** Netto plus 106. Entfernt wurden rund 70 Zeilen toter Code; dazu kamen
   `mpl_cache.py`, der Selbsttest-Check `reports` samt Font-Cache-Prüfung und die Lazy-Variante von
   `io/__init__.py`.
-- **Tests:** plus 103 neue (Startbudget 8, Paketbericht 14, Font-Cache 6, `safe_row` 4, Spec-Filter
+- **Tests:** plus 108 neue (Startbudget 8, Paketbericht 14, Font-Cache 6, Selbsttest 5, `safe_row` 4, Spec-Filter
   70, Chart-Vergleich 1), minus 1 (`test_clear_samples_empties_list` mit der toten Methode entfernt).
   Die Untergrenzen in `tests/_test_floor.py` sind unverändert (1850 gesammelt, 1845 ausgeführt; der
   Auftrag nennt 1780).

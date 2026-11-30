@@ -170,8 +170,10 @@ def _check_font_cache_is_relocatable(cache_dir: Path) -> None:
     bundled = [e["fname"] for e in entries if Path(e["fname"]).name == "DejaVuSans.ttf"]
     if not bundled:
         raise RuntimeError("DejaVuSans.ttf fehlt im Font-Cache")
-    if any(Path(fname).is_absolute() for fname in bundled):
-        raise RuntimeError(f"Font-Cache nennt die mitgelieferte Schrift absolut: {bundled}")
+    # Ein absoluter Eintrag daneben ist in Ordnung: unter Linux gibt es
+    # DejaVu Sans oft zusätzlich als Systemschrift.
+    if all(Path(fname).is_absolute() for fname in bundled):
+        raise RuntimeError(f"Font-Cache nennt die mitgelieferte Schrift nur absolut: {bundled}")
 
 
 def _check_xlsx_roundtrip(_tmp: Path) -> str:
