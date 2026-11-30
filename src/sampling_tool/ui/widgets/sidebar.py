@@ -270,10 +270,6 @@ class NavigationSidebar(QFrame):
             self._samples_list.addItem(item)
         self._samples_empty.setVisible(not samples)
 
-    def clear_samples(self) -> None:
-        """Leert die Sample-Liste (z. B. wenn kein Dataset aktiv)."""
-        self._samples_list.clear()
-
     def set_active_sample(self, sample_id: int | None) -> None:
         """Markiert das Sample mit der gegebenen ID als „aktiv" (Bullet + Bold).
 

@@ -30,6 +30,7 @@ _EXPECTED_CHECKS = (
     "reportlab",
     "matplotlib",
     "xlsx",
+    "reports",
     "rng",
     "pyqt6",
 )
@@ -227,3 +228,35 @@ class TestSelfCheckEntry:
 
         with pytest.raises(_NormalPathReachedError):
             entry.main()
+
+
+class TestFontCacheIsRelocatable:
+    """Sprint 99: Voraussetzung für den dauerhaften Font-Cache der App."""
+
+    @staticmethod
+    def _write_cache(directory: Path, fnames: list[str]) -> None:
+        payload = {"ttflist": [{"fname": fname, "name": "DejaVu Sans"} for fname in fnames]}
+        (directory / "fontlist-v390.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    def test_relativer_eintrag_ist_gruen(self, tmp_path: Path) -> None:
+        self._write_cache(tmp_path, ["fonts/ttf/DejaVuSans.ttf"])
+        self_check._check_font_cache_is_relocatable(tmp_path)
+
+    def test_systemschrift_daneben_ist_gruen(self, tmp_path: Path) -> None:
+        system_font = str(tmp_path / "system" / "DejaVuSans.ttf")
+        self._write_cache(tmp_path, ["fonts/ttf/DejaVuSans.ttf", system_font])
+        self_check._check_font_cache_is_relocatable(tmp_path)
+
+    def test_nur_absoluter_eintrag_ist_rot(self, tmp_path: Path) -> None:
+        self._write_cache(tmp_path, [str(tmp_path / "paket" / "DejaVuSans.ttf")])
+        with pytest.raises(RuntimeError, match="nur absolut"):
+            self_check._check_font_cache_is_relocatable(tmp_path)
+
+    def test_fehlende_schrift_ist_rot(self, tmp_path: Path) -> None:
+        self._write_cache(tmp_path, ["fonts/ttf/DejaVuSans-Bold.ttf"])
+        with pytest.raises(RuntimeError, match="fehlt im Font-Cache"):
+            self_check._check_font_cache_is_relocatable(tmp_path)
+
+    def test_fehlender_cache_ist_rot(self, tmp_path: Path) -> None:
+        with pytest.raises(RuntimeError, match="kein Font-Cache"):
+            self_check._check_font_cache_is_relocatable(tmp_path)

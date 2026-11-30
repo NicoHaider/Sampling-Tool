@@ -181,13 +181,6 @@ class TestNavigationSidebar:
         assert "n=7" in first_line
         assert seed_line == "Seed 1"
 
-    def test_clear_samples_empties_list(self, qtbot: QtBot) -> None:
-        sidebar = NavigationSidebar()
-        qtbot.addWidget(sidebar)
-        sidebar.set_samples([_sample(1), _sample(2)])
-        sidebar.clear_samples()
-        assert sidebar.samples_widget().count() == 0
-
     def test_set_active_sample_marks_item_bold_with_bullet(self, qtbot: QtBot) -> None:
         sidebar = NavigationSidebar()
         qtbot.addWidget(sidebar)

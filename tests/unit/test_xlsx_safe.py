@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import date, datetime
+from typing import Any
 from unittest.mock import call, patch
 
 import pytest
 from openpyxl import Workbook
 from openpyxl.cell.cell import TYPE_STRING
+from openpyxl.worksheet.worksheet import Worksheet
 
 from sampling_tool.io._xlsx_safe import is_dangerous, safe_cell_value, safe_row
 
@@ -151,3 +155,84 @@ class TestSafeRow:
         safe_row(ws, [payload])
         assert ws.cell(row=1, column=1).data_type == TYPE_STRING
         assert ws.cell(row=1, column=1).value == payload
+
+
+def _safe_row_with_max_row(ws: Worksheet, values: list[Any]) -> None:
+    """`safe_row` wie vor Sprint 99 (Zeilenindex aus `ws.max_row`) – Orakel."""
+    normalized = [safe_cell_value(v) for v in values]
+    ws.append(normalized)
+    row_idx = ws.max_row
+    for col_idx, value in enumerate(normalized, start=1):
+        if is_dangerous(value):
+            ws.cell(row=row_idx, column=col_idx).data_type = TYPE_STRING
+
+
+def _sheet_xml(workbook: Workbook) -> bytes:
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    with zipfile.ZipFile(buffer) as archive:
+        return archive.read("xl/worksheets/sheet1.xml")
+
+
+class TestSafeRowRowIndexUnchanged:
+    """Sprint 99: `safe_row` liest den Zeilenindex nicht mehr über `ws.max_row`
+    (bei openpyxl ein Durchlauf über alle Zellen – der Export wuchs quadratisch),
+    trifft aber dieselbe Zeile wie vorher."""
+
+    def test_max_row_wird_nicht_je_zeile_gelesen(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        original = Worksheet.max_row
+        reads: list[int] = []
+
+        def counting_max_row(self: Worksheet) -> int:
+            reads.append(1)
+            value: int = original.fget(self)
+            return value
+
+        monkeypatch.setattr(Worksheet, "max_row", property(counting_max_row))
+        ws = Workbook().active
+        assert ws is not None
+        for index in range(500):
+            safe_row(ws, [f"Posten {index}", "=1+1", index])
+        assert reads == []
+
+    def test_gefaehrliche_zelle_landet_in_der_angehaengten_zeile(self) -> None:
+        ws = Workbook().active
+        assert ws is not None
+        safe_row(ws, ["Kopf", "Wert"])
+        ws.cell(row=20, column=1, value="direkt geschrieben")
+        ws.append([])
+        safe_row(ws, [None, None])
+        safe_row(ws, ["Posten", "=1+1"])
+        row = ws.max_row
+        assert ws.cell(row=row, column=1).value == "Posten"
+        assert ws.cell(row=row, column=2).value == "=1+1"
+        assert ws.cell(row=row, column=2).data_type == TYPE_STRING
+        formulas = [cell for line in ws.iter_rows() for cell in line if cell.data_type == "f"]
+        assert formulas == []
+
+    def test_current_row_entspricht_max_row(self) -> None:
+        """Hält das private openpyxl-Attribut fest, auf das `safe_row` baut."""
+        ws = Workbook().active
+        assert ws is not None
+        for values in (["a", "b"], [None, "c"], ["=1+1"], [1, 2, 3]):
+            ws.append(values)
+            assert ws._current_row == ws.max_row
+        ws.cell(row=40, column=2, value="weiter unten")
+        ws.append(["nach der direkten Zelle"])
+        assert ws._current_row == ws.max_row == 41
+
+    def test_xlsx_bytes_unveraendert(self) -> None:
+        rows: list[list[Any]] = [
+            [index, f"Posten {index}", "=SUMME(A1)", "-5", "+49 30", "@x", "a\x0bb", None, 1.5]
+            if index % 7 == 0
+            else [index, f"Posten {index}", "harmlos", None, 2.25]
+            for index in range(300)
+        ]
+        before, after = Workbook(), Workbook()
+        ws_before, ws_after = before.active, after.active
+        assert ws_before is not None
+        assert ws_after is not None
+        for values in rows:
+            _safe_row_with_max_row(ws_before, values)
+            safe_row(ws_after, values)
+        assert _sheet_xml(after) == _sheet_xml(before)

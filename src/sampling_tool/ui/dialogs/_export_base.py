@@ -31,7 +31,6 @@ from sampling_tool.config import (
     BDO_DARK_GREY,
     WARNING_COLOR,
     build_export_filename,
-    export_date_token,
     export_id_token,
     local_export_now,
 )
@@ -206,10 +205,6 @@ class ExportTargetWidget(QWidget):
     def now_provider(self) -> Callable[[], datetime]:
         """Die injizierte Uhr – für Dialoge, die denselben Zeitpunkt brauchen."""
         return self._now_provider
-
-    def date_token(self) -> str:
-        """`{date}`-Token dieses Export-Vorgangs."""
-        return export_date_token(self._now)
 
     def preview_filename(self) -> str:
         """Aktueller Dateiname laut Pattern + Extension.

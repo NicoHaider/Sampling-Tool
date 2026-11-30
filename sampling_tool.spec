@@ -5,6 +5,7 @@ Build:
     pyinstaller sampling_tool.spec --noconfirm
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -101,6 +102,66 @@ hiddenimports = [
     "logging.handlers",
 ]
 
+# ---------------------------------------------------------------------------
+# Paketgröße (Sprint 99). Belege, Messwerte und Gegencheck je Posten stehen in
+# REVIEW/OPTIMIERUNG_2026-12.md. Beide Konstanten sind reine Literale – die
+# Tests lesen sie per `ast` (tests/_spec_bundle.py).
+# ---------------------------------------------------------------------------
+
+# Python-Module, die zur Laufzeit niemand braucht. Mit dem Modul verschwinden
+# auch die Bibliotheken, die nur es selbst lädt.
+BUNDLE_EXCLUDED_MODULES = [
+    # OpenSSL (libcrypto + libssl, zusammen 5,7 MB): die App hat kein Netzwerk.
+    # `hashlib` nutzt ohne `_hashlib` die eingebauten `_md5`/`_sha*`/`_blake2`.
+    "ssl",
+    "_ssl",
+    "_hashlib",
+    # Pillow: gebraucht werden PNG und JPEG (Briefpapier, Charts, Excel-Bild).
+    "PIL._avif",  # 3,1 MB mit libavif
+    "PIL._webp",  # 0,9 MB mit libwebp*, libsharpyuv
+    "PIL._imagingcms",  # 0,5 MB mit liblcms2; ICC-Umrechnung nutzt niemand
+    "PIL._imagingtk",  # Tk gibt es im Paket nicht
+]
+
+# Zielpfade (`/`-getrennt), die nach der Analyse aus `a.binaries` und `a.datas`
+# fliegen: Muster, Begründung mit gemessener Größe (macOS-Paket).
+BUNDLE_DROP_PATTERNS = (
+    (
+        r"^PyQt6/Qt6/translations/(?!qtbase_de\.qm$)",
+        "Qt-Übersetzungen: geladen wird nur qtbase_de.qm (ui/_translation.py). "
+        "95 Dateien, 6,5 MB.",
+    ),
+    (
+        r"(^|/)lib(crypto|ssl)[.-]",
+        "OpenSSL-Bibliotheken, falls ein Hook sie trotz der ausgeschlossenen "
+        "Module einsammelt. 5,7 MB.",
+    ),
+    (
+        r"(^|/)_(ssl|hashlib)\.",
+        "Erweiterungsmodule zu OpenSSL (siehe BUNDLE_EXCLUDED_MODULES). 0,3 MB.",
+    ),
+    (
+        r"(^|/)PIL/_(avif|webp|imagingcms|imagingtk)\.",
+        "Pillow-Erweiterungen für AVIF, WebP, Farbmanagement, Tk – ungenutzt. 0,6 MB.",
+    ),
+    (
+        r"(^|/)lib(avif|webp|webpmux|webpdemux|sharpyuv|lcms2)\.",
+        "Bibliotheken, gegen die nur die entfernten Pillow-Erweiterungen linken "
+        "(auch als Verweis an der Paketwurzel). 3,9 MB.",
+    ),
+    (
+        r"^matplotlib/mpl-data/fonts/ttf/(DejaVuSerif|STIX|DejaVuSansMono-)",
+        "matplotlib-Schriften, die kein Chart benutzt (Serif, STIX, Mono fett/kursiv). "
+        "DejaVu Sans, DejaVuSansMono.ttf, DejaVuSansDisplay.ttf und cm* bleiben – "
+        "damit rendern die Charts bytegleich (tests/unit/test_charts_render.py). 3,6 MB.",
+    ),
+    (
+        r"^matplotlib/mpl-data/fonts/(afm|pdfcorefonts)/",
+        "Schriftmetriken für das PostScript-/PDF-Backend; Charts entstehen nur als "
+        "PNG über Agg. 1,4 MB.",
+    ),
+)
+
 excludes = [
     "tkinter",
     "PyQt5",
@@ -108,6 +169,7 @@ excludes = [
     "PySide2",
     "pytest",
     "pytest_qt",
+    *BUNDLE_EXCLUDED_MODULES,
 ]
 
 a = Analysis(
@@ -122,6 +184,17 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+_BUNDLE_DROP = [re.compile(pattern) for pattern, _reason in BUNDLE_DROP_PATTERNS]
+
+
+def _keep_in_bundle(entry):
+    destination = entry[0].replace("\\", "/")
+    return not any(pattern.search(destination) for pattern in _BUNDLE_DROP)
+
+
+a.binaries = [entry for entry in a.binaries if _keep_in_bundle(entry)]
+a.datas = [entry for entry in a.datas if _keep_in_bundle(entry)]
 
 pyz = PYZ(a.pure)
 

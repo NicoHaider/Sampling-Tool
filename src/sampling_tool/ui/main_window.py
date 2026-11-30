@@ -24,7 +24,6 @@ from PyQt6.QtWidgets import (
     QStatusBar,
     QTabWidget,
     QToolBar,
-    QWidget,
 )
 
 from sampling_tool.config import (
@@ -425,10 +424,6 @@ class MainWindow(QMainWindow):
         rebuild_recent_menu(self, entries[:_MAX_RECENT_IN_MENU])
 
     # ---- Accessors (für Tests) ----------------------------------------
-
-    def workspace_widget(self) -> QWidget:
-        """Workspace-Container (interner Splitter)."""
-        return self._workspace
 
     def data_table(self) -> DataTableView:
         """Datentabelle (Tests)."""

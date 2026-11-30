@@ -881,7 +881,7 @@ wurde explizit gemacht. Als ADR destilliert: `docs/adr/0001-versionsfester-rng-v
   → in `pyproject.toml` gefiltert.
 - `python-calamine` paniced (`Option::unwrap()` in src/types/sheet.rs)
   bei `iter_rows()` auf einem komplett leeren Sheet (`sheet.start is None`).
-  `_parse_excel_sheet` fängt den Fall vor dem `iter_rows`-Call ab.
+  Der Importer fängt den Fall vor jedem `iter_rows`-Call ab.
 - `python-calamine` liefert leere Zellen als `""` (empty string), nicht
   `None`. Excel-Zahlen kommen IMMER als `float` (auch ganzzahlige), und
   Datums-Zellen ohne Uhrzeit kommen als `date` statt `datetime`. Der

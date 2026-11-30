@@ -2,7 +2,7 @@
 
 Prüft funktional, dass die Komponenten im Paket liegen, die erst bei Bedarf
 importiert werden (Pillow, pypdf, reportlab, matplotlib, openpyxl, calamine,
-PyQt6), und dass der RNG-Vertrag im Paket dieselbe Ziehung liefert wie im
+jinja2 samt den Export-Modulen, PyQt6), und dass der RNG-Vertrag im Paket dieselbe Ziehung liefert wie im
 Quellcode. Ein fehlendes Modul dieser Art fällt beim reinen Programmstart nicht
 auf – der Build- und der Release-Smoke führen deshalb diesen Selbsttest auf dem
 gebauten bzw. entpackten Programm aus.
@@ -152,7 +152,28 @@ def _check_matplotlib(_tmp: Path) -> str:
     png = render_bar_chart_bytes(["A", "B"], [1.0, 2.0], title="Selbsttest")
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("matplotlib hat kein PNG erzeugt")
+    _check_font_cache_is_relocatable(Path(matplotlib.get_cachedir()))
     return f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte"
+
+
+def _check_font_cache_is_relocatable(cache_dir: Path) -> None:
+    """Der Font-Cache nennt die mitgelieferte Schrift relativ zum Datenordner.
+
+    Darauf baut der dauerhafte Cache der App (`mpl_cache.py`): stünde dort ein
+    absoluter Pfad, zeigte der Cache nach einem Update oder Verschieben des
+    Programmordners ins Leere.
+    """
+    caches = sorted(cache_dir.glob("fontlist-*.json"))
+    if not caches:
+        raise RuntimeError(f"kein Font-Cache unter {cache_dir}")
+    entries = json.loads(caches[-1].read_text(encoding="utf-8")).get("ttflist", [])
+    bundled = [e["fname"] for e in entries if Path(e["fname"]).name == "DejaVuSans.ttf"]
+    if not bundled:
+        raise RuntimeError("DejaVuSans.ttf fehlt im Font-Cache")
+    # Ein absoluter Eintrag daneben ist in Ordnung: unter Linux gibt es
+    # DejaVu Sans oft zusätzlich als Systemschrift.
+    if all(Path(fname).is_absolute() for fname in bundled):
+        raise RuntimeError(f"Font-Cache nennt die mitgelieferte Schrift nur absolut: {bundled}")
 
 
 def _check_xlsx_roundtrip(_tmp: Path) -> str:
@@ -173,6 +194,37 @@ def _check_xlsx_roundtrip(_tmp: Path) -> str:
     if rows != expected:
         raise RuntimeError(f"calamine las {rows!r} statt {expected!r}")
     return f"openpyxl {openpyxl.__version__} geschrieben, calamine gelesen"
+
+
+def _check_reports(tmp: Path) -> str:
+    """Die vier Export-Module samt Vorlage – seit Sprint 99 lädt der App-Start
+    sie nicht mehr, der Start-Smoke sähe ein fehlendes also nicht."""
+    import jinja2
+
+    from sampling_tool.config import DEFAULT_BRIEFPAPIER
+    from sampling_tool.core.models import Engagement
+    from sampling_tool.io.briefpapier import BriefpapierConfig
+    from sampling_tool.io.exporter import ExcelExporter
+    from sampling_tool.io.html_report import HtmlReportGenerator
+    from sampling_tool.io.multi_report_exporter import MultiSheetReportExporter
+    from sampling_tool.io.pdf_report import AuditTrailPDF
+
+    engagement = Engagement(auditor_name="Selbsttest", client_name="Selbsttest GmbH", id=1)
+    html = HtmlReportGenerator().render(engagement, [], [], [], tmp / "bericht.html")
+    if "Selbsttest GmbH" not in html.read_text(encoding="utf-8"):
+        raise RuntimeError("HTML-Bericht enthält den Mandanten nicht")
+    xlsx = MultiSheetReportExporter().export(engagement, [], [], [], tmp / "bericht.xlsx")
+    if not xlsx.read_bytes().startswith(b"PK"):
+        raise RuntimeError("Excel-Bericht ist keine xlsx-Datei")
+    pdf = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=DEFAULT_BRIEFPAPIER)).render(
+        engagement, [], tmp / "audit.pdf"
+    )
+    if not pdf.read_bytes().startswith(b"%PDF"):
+        raise RuntimeError("AuditTrail-PDF ist kein PDF")
+    name = ExcelExporter.build_filename("selbsttest", "1")
+    if not name.endswith(".xlsx"):
+        raise RuntimeError(f"Export-Dateiname {name!r} endet nicht auf .xlsx")
+    return f"jinja2 {jinja2.__version__}: HTML-, Excel-Bericht und AuditTrail-PDF geschrieben"
 
 
 def _check_rng_contract(_tmp: Path) -> str:
@@ -202,6 +254,7 @@ CHECKS: Final[tuple[tuple[str, Callable[[Path], str]], ...]] = (
     ("reportlab", _check_reportlab),
     ("matplotlib", _check_matplotlib),
     ("xlsx", _check_xlsx_roundtrip),
+    ("reports", _check_reports),
     ("rng", _check_rng_contract),
     ("pyqt6", _check_pyqt),
 )

@@ -94,11 +94,6 @@ class TaskWorker(QThread):
         """Vom UI-Thread aufgerufen – setzt das Cancellation-Token."""
         self._cancellation.set()
 
-    @property
-    def cancellation_token(self) -> CancellationToken:
-        """Read-Only-Zugriff auf das Token, für Test-Inspektion."""
-        return self._cancellation
-
     def run(self) -> None:
         """QThread-Override. Läuft im Worker-Thread."""
         try:

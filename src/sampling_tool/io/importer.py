@@ -938,38 +938,6 @@ def _excel_header_pass(sheet: CalamineSheet) -> tuple[list[str], int, list[str],
     return columns, leading_blanks, header_warnings, total_estimate
 
 
-def _parse_excel_sheet(
-    sheet: CalamineSheet, limit: int | None
-) -> tuple[list[str], list[list[Any]], int, list[str]]:
-    """Parst ein Calamine-Sheet und liefert (Spalten, Datenzeilen, skipped, warnings).
-
-    Wird nur noch vom `preview()`-Pfad benutzt (kleine n_rows-Materialisierung
-    für den UI-Dialog). Der Hauptimport läuft über
-    `_excel_row_generator`.
-    """
-    if sheet.start is None:
-        return [], [], 0, []
-
-    rows_iter: Iterator[list[Any]] = iter(sheet.iter_rows())
-    header_row, leading_blanks = _detect_header(rows_iter)
-    if header_row is None:
-        return [], [], leading_blanks, []
-
-    columns, header_warnings = _normalize_columns(header_row)
-
-    data_rows: list[list[Any]] = []
-    skipped = leading_blanks
-    for raw in rows_iter:
-        if _is_blank(raw):
-            skipped += 1
-            continue
-        data_rows.append(list(raw))
-        if limit is not None and len(data_rows) >= limit:
-            break
-
-    return columns, data_rows, skipped, header_warnings
-
-
 def _detect_header(
     rows_iter: Iterator[list[Any]],
 ) -> tuple[list[Any] | None, int]:

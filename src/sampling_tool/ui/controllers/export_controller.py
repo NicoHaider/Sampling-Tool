@@ -21,7 +21,6 @@ from sampling_tool.config import ARCHIVE_DIR_NAME
 from sampling_tool.core.models import AuditEvent
 from sampling_tool.core.provenance import population_predates_basis
 from sampling_tool.io.bdo_locations import company_by_key, location_by_key
-from sampling_tool.io.exporter import ExcelExporter, ExportError
 from sampling_tool.persistence.repositories import AuditRepo
 from sampling_tool.ui._scaling import scale_factor
 from sampling_tool.ui.controllers._factories import ControllerFactories
@@ -163,6 +162,10 @@ class ExportController:
         result = dialog.get_result()
         if result is None:
             return
+        # Sprint 99: erst hier – `io.exporter` zieht openpyxl, das der App-Start
+        # nicht braucht.
+        from sampling_tool.io.exporter import ExcelExporter, ExportError
+
         target = self._resolve_export_target(
             result.output_dir
             / ExcelExporter.build_filename(result.custom_name, result.custom_id, result.now)
