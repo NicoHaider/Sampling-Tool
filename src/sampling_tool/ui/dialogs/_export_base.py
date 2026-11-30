@@ -207,10 +207,6 @@ class ExportTargetWidget(QWidget):
         """Die injizierte Uhr – für Dialoge, die denselben Zeitpunkt brauchen."""
         return self._now_provider
 
-    def date_token(self) -> str:
-        """`{date}`-Token dieses Export-Vorgangs."""
-        return export_date_token(self._now)
-
     def preview_filename(self) -> str:
         """Aktueller Dateiname laut Pattern + Extension.
 
