@@ -121,7 +121,6 @@ class ExportAuditPdfDialog(QDialog):
         # des Zeitraum-Filters (Befund C, §4.3 – ein echter Grenzwert).
         self._now = now_provider()
         self._result: ExportAuditPdfDialogResult | None = None
-        self._briefpapier_available = briefpapier_available
         # Sprint 33 – Vorauswahl der beiden unabhängigen BDO-Dropdowns.
         self._default_company_key = default_company_key
         self._default_location_key = default_location_key

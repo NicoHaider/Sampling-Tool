@@ -395,7 +395,6 @@ class SettingsDialog(QDialog):
         mark_secondary(preview_button)
         preview_button.clicked.connect(self._on_preview_briefpapier)
         group_layout.addWidget(preview_button)
-        self._preview_button = preview_button
 
         outer.addWidget(group)
 

@@ -129,9 +129,7 @@ class BugReportDialog(QDialog):
         outer.addWidget(self._include_log_tail)
 
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self._send_button = self._buttons.addButton(
-            "E-Mail vorbereiten", QDialogButtonBox.ButtonRole.AcceptRole
-        )
+        self._buttons.addButton("E-Mail vorbereiten", QDialogButtonBox.ButtonRole.AcceptRole)
         # NACH addButton: der Helfer sieht nur, was in der Box schon drin ist.
         # „E-Mail vorbereiten" trägt AcceptRole und bleibt damit der eine rote.
         mark_secondary_buttons(self._buttons)
