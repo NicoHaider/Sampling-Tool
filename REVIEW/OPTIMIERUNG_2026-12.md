@@ -193,3 +193,77 @@ der Selbsttest noch der Start-Smoke ein fehlendes jinja2 oder Export-Modul im Pa
 | Fehler: passwortgeschütztes Briefpapier-PDF wirft `pypdf.errors.FileNotDecryptedError` statt einer Meldung | `briefpapier.py:133-137`, `settings_dialog.py:572/636` | bestehender Fehler, nicht Teil dieses Sprints |
 | `CLAUDE.md` beschreibt Pie-Chart und entfernte Kompatibilitäts-Properties | – | kein Sprint-99-Fakt |
 | AuditTrail-PDF mit 10.000 Events | 1,5 min unter tracemalloc (real ca. 5 s laut früherer Analyse) | nicht neu gemessen, niedrige Priorität |
+
+## 6. Nachher-Messung
+
+Gemessen auf demselben Rechner, das Paket frisch gebaut aus dem Branch-Stand
+(`python scripts/build_app.py`, Selbsttest im Build grün mit 9 Checks, danach am Paket nichts mehr
+verändert).
+
+| Messgröße | Vorher | Nachher | Delta |
+|---|---:|---:|---:|
+| **Gebautes Paket: Prozessstart bis Start-Logeintrag (Median von 3, Mac)** | 8,38 s | 0,23 s | −8,15 s |
+| Quellcode-Lauf: bis `MainWindow.show()` (Median von 7, offscreen) | 443 ms | 215 ms | −228 ms |
+| Quellcode-Lauf: Import der UI-Module | 346 ms | 118 ms | −228 ms |
+| Geladene schwere Module beim Start | PIL, jinja2, matplotlib, numpy, openpyxl, pypdf, python_calamine, reportlab | numpy, python_calamine | −6 |
+| Module in `sys.modules` nach dem Start | 957 | 369 | −588 |
+| Paketgröße `dist/AuditSamplingTool` | 124,29 MB | 102,24 MB | −22,05 MB (−17,7 %) |
+| Dateianzahl im Paket | 503 | 306 | −197 |
+| Zeilen in `src/` | 25.446 | 25.552 | +106 |
+| Excel-Export der Stichprobe, 25.000 Zeilen (Median von 3) | 65,8 s | 2,25 s | Faktor 29 |
+| Excel-Export der Stichprobe, 1.000 Zeilen | 183 ms | 87 ms | Faktor 2,1 |
+| Tests gesammelt / übersprungen (macOS) | 2.822 / 0 | 2.924 / 0 | +102 |
+
+Anmerkungen zu den Zahlen:
+
+- **Startzeit des Pakets:** Der Start-Logeintrag steht in `main()` nach dem Import des Hauptfensters
+  und vor dessen Aufbau. Die Stoppuhr-Messung bis zum sichtbaren Fenster (Smoke-Test Schritt 1)
+  kommt noch dazu. Das Vorher-Paket wurde aus `64add88` gebaut (im Quellcode identisch zu `2cba6b7`).
+- **Zeilen in `src/`:** Netto plus 106. Entfernt wurden rund 70 Zeilen toter Code; dazu kamen
+  `mpl_cache.py`, der Selbsttest-Check `reports` samt Font-Cache-Prüfung und die Lazy-Variante von
+  `io/__init__.py`.
+- **Tests:** plus 103 neue (Startbudget 8, Paketbericht 14, Font-Cache 6, `safe_row` 4, Spec-Filter
+  70, Chart-Vergleich 1), minus 1 (`test_clear_samples_empties_list` mit der toten Methode entfernt).
+  Die Untergrenzen in `tests/_test_floor.py` sind unverändert (1850 gesammelt, 1845 ausgeführt; der
+  Auftrag nennt 1780).
+- **Paketinhalt geprüft:** nur noch `qtbase_de.qm` unter `translations`; kein `libcrypto`, `libssl`,
+  `_ssl`, `_hashlib`, `libavif`, `libwebp*`, `liblcms2`; unter `mpl-data/fonts` nur noch `ttf` mit
+  DejaVu Sans, DejaVuSansMono.ttf, DejaVuSansDisplay.ttf, `cm*`, LastResortHE. Kein hängender
+  Symlink, `codesign --verify --deep --strict` auf der `.app` weiter mit Exit 0.
+
+### Was am Paket belegt ist und was nicht
+
+- Belegt: Selbsttest 9/9 im Build, Offscreen-Start lebt, Log nennt den Cache-Ordner
+  (`~/Library/Caches/AuditSamplingTool/matplotlib/<App-Version>`), Größe und Inhalt. Der
+  Selbsttest prüft im Paket zusätzlich, dass matplotlib die mitgelieferte Schrift relativ in den
+  Font-Cache schreibt (Voraussetzung dafür, dass der dauerhafte Cache ein Verschieben oder
+  Aktualisieren des Programmordners übersteht).
+- Belegt im Quellcode-Lauf, nicht am Paket: Charts rendern mit den verbleibenden Schriften
+  bytegleich (`tests/unit/test_charts_render.py`, Gegenprobe: ohne `DejaVuSans-Bold.ttf` oder
+  `DejaVuSansDisplay.ttf` weichen die Bytes ab).
+- **Nicht belegt:** dass das Paket den Font-Cache beim zweiten Dashboard wirklich wiederverwendet
+  (kein automatischer Lauf öffnet im Paket ein Projekt).
+  Dafür müsste jemand im Paket ein Projekt öffnen (Smoke-Test Schritt 2: das erste Dashboard nach
+  der Installation darf einmalig mehrere Sekunden brauchen, jedes weitere Öffnen und jeder weitere
+  Programmstart nicht).
+- **Nicht belegt:** Windows. Die Filter-Muster sind gegen die Windows-Dateinamen getestet, das
+  Windows-Paket selbst prüft erst der Release-Workflow (Selbsttest + Start-Smoke).
+
+## 7. Code-Review vor dem Merge
+
+Ein unabhängiger Gegenleser hat den Diff `2cba6b7..HEAD` geprüft: kein kritischer Befund, harte
+Vorgaben eingehalten (`core/rng.py`, `core/sampling.py`, `persistence/`, `pyproject.toml`,
+`.github/`, `tests/_test_floor.py` ohne Diff; die `refactor:`-Commits entfernen nur).
+
+| Befund | Umgang |
+|---|---|
+| Font-Cache hängt an matplotlibs Cache-Format-Version, nicht an der matplotlib-Version – ein App-Update könnte einen alten Cache weiterlesen | umgesetzt: Cache-Ordner je App-Version |
+| Kein automatischer Check durchläuft den dauerhaften Cache im Paket | teilweise umgesetzt: Selbsttest prüft die Voraussetzung (relative Schriftpfade); die Wiederverwendung selbst bleibt beim Smoke-Test |
+| Verwaiste Lock-Datei nach Absturz würde jeden Start um 5 s bremsen | umgesetzt: Sperren älter als 60 s werden entfernt |
+| Vorhandener, aber nicht beschreibbarer Ordner | umgesetzt: dann bleibt das Temp-Verzeichnis des Hooks |
+| Kindprozess-Ausgaben auf Windows (ANSI-Codepage) könnten beim Lesen scheitern | umgesetzt: `errors="replace"` |
+| `MPLCONFIGDIR` ist auch Konfigurationsordner | dokumentiert in `mpl_cache.py` |
+| Hidden-Import `matplotlib.backends.backend_pdf` ist jetzt ohne Nutzen, `LICENSE_STIX` liegt ohne STIX-Schriften im Paket | Backlog (zusammen mit fontTools) |
+| `mpl_cache.py` importiert `ui.recent` für zwei Konstanten | Backlog: `APP_NAME`/`APP_AUTHOR` nach `config.py` (so macht es auch `logging_setup.py`) |
+| Chart-Vergleichstest ist auf macOS schwächer (STIX ist dort Systemschrift), kostet ca. 16 s | bleibt; aussagekräftig ist der Lauf auf Windows und Linux |
+| alte Cache-Ordner früherer App-Versionen bleiben liegen (je ca. 0,2 MB) | Backlog |
