@@ -19,7 +19,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Table
 
 from sampling_tool.core.models import AuditEvent, Engagement
 from sampling_tool.io.bdo_locations import company_by_key, location_by_key
@@ -29,6 +29,7 @@ from sampling_tool.io.pdf_report import (
     _EVENT_TABLE_HEADER,
     AuditTrailPDF,
     _build_event_table,
+    _build_statistics,
 )
 
 
@@ -254,6 +255,30 @@ class TestAuditTrailPDF:
         AuditTrailPDF().render(engagement, events, out, include_statistics=False)
         text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
         assert "Statistiken" not in text
+
+    @pytest.mark.parametrize("count", [7, 12, 16, 31, 36])
+    def test_statistik_block_bricht_nicht_zwischen_ueberschrift_und_zeilen(
+        self, engagement: Engagement, tmp_path: Path, count: int
+    ) -> None:
+        """Bei diesen Event-Zahlen passte vor dem Fix nur Überschrift + Tabellenkopf
+        auf die Seite, die Zeilen samt „Gesamt" landeten auf der nächsten."""
+        types = ["import", "sampling", "export", "correction", "undo", "redo", "reset"]
+        many = [_evt(types[i % len(types)], seconds=i, evt_id=i + 1) for i in range(count)]
+        out = tmp_path / "stats_umbruch.pdf"
+        AuditTrailPDF().render(engagement, many, out)
+        pages = [p.extract_text() for p in PdfReader(str(out)).pages]
+        heading_pages = [i for i, t in enumerate(pages) if "Statistiken" in t]
+        total_pages = [i for i, t in enumerate(pages) if "Gesamt" in t]
+        assert heading_pages, "Statistik-Überschrift fehlt"
+        assert heading_pages == total_pages
+
+    def test_statistik_tabelle_wiederholt_kopfzeile(self, events: list[AuditEvent]) -> None:
+        flowables = _build_statistics(events)
+        block = flowables[-1]
+        assert isinstance(block, KeepTogether)
+        tables = [f for f in block._content if isinstance(f, Table)]
+        assert len(tables) == 1
+        assert tables[0].repeatRows == 1
 
     def test_sampling_event_details_erscheinen_kompakt(
         self, engagement: Engagement, tmp_path: Path

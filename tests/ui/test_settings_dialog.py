@@ -6,13 +6,24 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from PyQt6.QtCore import QSettings
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QScrollArea
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QMessageBox,
+    QScrollArea,
+)
 from pytestqt.qtbot import QtBot
 
 from sampling_tool.config import APP_NAME, APP_ORG
 from sampling_tool.ui._scaling import load_scaled_stylesheet
 from sampling_tool.ui.dialogs.settings_dialog import (
+    _BRIEFPAPIER_FORMAT_HINT,
+    _BRIEFPAPIER_PORTRAIT_HINT,
+    _ENGAGEMENTS_DIR_MIN_WIDTH,
     _SEED_AUTO_HINT,
     _SEED_AUTO_LABEL,
     SettingsDialog,
@@ -746,3 +757,123 @@ class TestSyncFolderHintInSettings:
         assert "Dieser Ordner wird synchronisiert" in dialog._sync_hint.text()
         dialog._engagements_dir.setText(str(tmp_path / "lokal"))
         assert dialog._sync_hint.isHidden()
+
+
+def _png_of_size(path: Path, width: int, height: int) -> Path:
+    Image.new("RGB", (width, height), color=(255, 255, 255)).save(path, format="PNG")
+    return path
+
+
+class TestBriefpapierFormatHint:
+    """Briefpapier-Format: Empfehlung A4 quer, Hinweis bei Hochformat-Bild."""
+
+    def test_recommendation_is_shown(self, qtbot: QtBot, defaults: AppSettings) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        assert dialog._briefpapier_format_hint.text() == _BRIEFPAPIER_FORMAT_HINT
+        assert not dialog._briefpapier_format_hint.isHidden()
+
+    def test_portrait_png_shows_hint(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        assert dialog._briefpapier_portrait_hint.isHidden()
+        portrait = _png_of_size(tmp_path / "hoch.png", 210, 297)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(portrait))
+        assert not dialog._briefpapier_portrait_hint.isHidden()
+        assert dialog._briefpapier_portrait_hint.text() == _BRIEFPAPIER_PORTRAIT_HINT
+
+    def test_landscape_png_shows_no_hint(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        landscape = _png_of_size(tmp_path / "quer.png", 297, 210)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(landscape))
+        assert dialog._briefpapier_portrait_hint.isHidden()
+
+    def test_hint_follows_the_radio_button(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        portrait = _png_of_size(tmp_path / "hoch.png", 210, 297)
+        dialog._custom_briefpapier.setText(str(portrait))
+        dialog._radio_custom.setChecked(True)
+        assert not dialog._briefpapier_portrait_hint.isHidden()
+        dialog._radio_placeholder.setChecked(True)
+        assert dialog._briefpapier_portrait_hint.isHidden()
+
+    def test_portrait_image_loaded_from_settings_shows_hint(
+        self, qtbot: QtBot, tmp_path: Path
+    ) -> None:
+        portrait = _png_of_size(tmp_path / "hoch.png", 210, 297)
+        dialog = SettingsDialog(replace(AppSettings.defaults(), custom_briefpapier_path=portrait))
+        qtbot.addWidget(dialog)
+        assert not dialog._briefpapier_portrait_hint.isHidden()
+
+    def test_portrait_image_can_still_be_saved(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        portrait = _png_of_size(tmp_path / "hoch.png", 210, 297)
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(portrait))
+        dialog._on_accept()
+        result = dialog.get_settings()
+        assert result is not None
+        assert result.custom_briefpapier_path == portrait
+
+    def test_pdf_and_missing_files_show_no_hint(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(tmp_path / "gibt_es_nicht.png"))
+        assert dialog._briefpapier_portrait_hint.isHidden()
+        pdf = tmp_path / "brief.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n")
+        dialog._custom_briefpapier.setText(str(pdf))
+        assert dialog._briefpapier_portrait_hint.isHidden()
+
+
+class TestEngagementsDirField:
+    """Das Feld „Projekt-Ordner" füllt die Zeile und zeigt den Pfad als Tooltip."""
+
+    def test_field_stretches_and_has_min_width(self, qtbot: QtBot, defaults: AppSettings) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        field = dialog._engagements_dir
+        assert field.minimumWidth() >= _ENGAGEMENTS_DIR_MIN_WIDTH
+        parent = field.parentWidget()
+        assert parent is not None
+        row = parent.layout()
+        assert isinstance(row, QHBoxLayout)
+        assert row.stretch(row.indexOf(field)) == 1
+
+    def test_form_lets_fields_grow_on_every_platform(
+        self, qtbot: QtBot, defaults: AppSettings
+    ) -> None:
+        """macOS-Stil hält Formularfelder sonst bei ihrer Size-Hint
+        (`FieldsStayAtSizeHint`) – Stretch im Zeilenlayout allein wirkt dort
+        nicht. Offscreen (Fusion) wächst ohnehin, daher strukturell geprüft."""
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        assert (
+            dialog._general_form.fieldGrowthPolicy()
+            == QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        )
+
+    def test_tooltip_shows_full_path(self, qtbot: QtBot, tmp_path: Path) -> None:
+        start = tmp_path / "ein" / "sehr" / "langer" / "Pfad"
+        dialog = SettingsDialog(replace(AppSettings.defaults(), engagements_dir=start))
+        qtbot.addWidget(dialog)
+        assert dialog._engagements_dir.toolTip() == str(start)
+        other = tmp_path / "anderer" / "Ordner"
+        dialog._engagements_dir.setText(str(other))
+        assert dialog._engagements_dir.toolTip() == str(other)
