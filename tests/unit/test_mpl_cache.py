@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -86,3 +87,96 @@ class TestPersistentFontCache:
         assert not stale.exists()
         assert fresh.exists()
         assert cache_file.exists()
+
+
+_FONTLIST = "fontlist-v3.11.0.json"
+
+
+@pytest.fixture
+def shipped_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Paketordner `sampling_tool/mpl_fontlist` mit einer mitgelieferten Liste."""
+    shipped = tmp_path / "paket" / "mpl_fontlist"
+    shipped.mkdir(parents=True)
+    (shipped / _FONTLIST).write_text('{"aus": "dem Paket"}', encoding="utf-8")
+    monkeypatch.setattr(
+        mpl_cache, "package_resource", lambda relative: tmp_path / "paket" / relative
+    )
+    return shipped
+
+
+class TestShippedFontlist:
+    """Sprint 100: die mitgelieferte Font-Liste landet vor matplotlib im Cache-Ordner."""
+
+    def test_quellcode_lauf_kopiert_nichts(
+        self, shipped_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: False)
+        target_dir = tmp_path / "cache"
+        target_dir.mkdir()
+        assert mpl_cache.install_shipped_fontlist(target_dir) is None
+        assert list(target_dir.iterdir()) == []
+
+    def test_paket_kopiert_in_leeren_ordner(
+        self, shipped_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        target_dir = tmp_path / "cache"
+        target_dir.mkdir()
+
+        assert mpl_cache.install_shipped_fontlist(target_dir) == target_dir / _FONTLIST
+
+        assert (target_dir / _FONTLIST).read_bytes() == (shipped_dir / _FONTLIST).read_bytes()
+        assert [p.name for p in target_dir.iterdir()] == [_FONTLIST], "Rest einer Temp-Datei"
+
+    def test_vorhandene_datei_wird_nie_ueberschrieben(
+        self, shipped_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        target_dir = tmp_path / "cache"
+        target_dir.mkdir()
+        (target_dir / _FONTLIST).write_text('{"von": "matplotlib"}', encoding="utf-8")
+
+        assert mpl_cache.install_shipped_fontlist(target_dir) is None
+
+        assert (target_dir / _FONTLIST).read_text(encoding="utf-8") == '{"von": "matplotlib"}'
+
+    def test_kopierfehler_wird_geloggt_und_geschluckt(
+        self,
+        shipped_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        target_dir = tmp_path / "cache"
+        target_dir.mkdir()
+
+        def _disk_full(*_args: object, **_kwargs: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(os, "replace", _disk_full)
+        with caplog.at_level(logging.WARNING, logger="sampling_tool.mpl_cache"):
+            assert mpl_cache.install_shipped_fontlist(target_dir) is None
+
+        assert list(target_dir.iterdir()) == [], "Temp-Datei blieb liegen"
+        assert any("font list" in r.getMessage() for r in caplog.records), caplog.text
+
+    def test_paket_ohne_liste_aendert_nichts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+        monkeypatch.setattr(mpl_cache, "package_resource", lambda relative: tmp_path / "leer")
+        target_dir = tmp_path / "cache"
+        target_dir.mkdir()
+        assert mpl_cache.install_shipped_fontlist(target_dir) is None
+        assert list(target_dir.iterdir()) == []
+
+    def test_dauerhafter_cache_ordner_bekommt_die_liste(
+        self, cache_root: Path, shipped_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(mpl_cache, "is_frozen", lambda: True)
+
+        cache_dir = mpl_cache.use_persistent_font_cache()
+
+        assert cache_dir is not None
+        assert (cache_dir / _FONTLIST).read_bytes() == (shipped_dir / _FONTLIST).read_bytes()

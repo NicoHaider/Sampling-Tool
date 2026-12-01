@@ -13,13 +13,23 @@ sich die Version seines Cache-Formats ändert, nicht bei jedem matplotlib-Update
 oder geändertem Schriftsatz im Paket. Jede App-Version baut ihren Cache deshalb
 einmal neu.
 
+Seit Sprint 100 liefert das Paket eine Font-Liste mit (`fontlist-v<N>.json`,
+nur die Schriften im Paket, erzeugt von `scripts/build_mpl_fontlist.py`).
+`install_shipped_fontlist` legt sie in den Cache-Ordner, bevor matplotlib
+geladen wird – matplotlib übernimmt sie dann, statt alle Systemschriften
+einzulesen. Das ist nur eine Beschleunigung: fehlt die Liste oder scheitert
+das Kopieren, baut matplotlib sie wie vorher selbst.
+
 `MPLCONFIGDIR` ist für matplotlib zugleich das Konfigurationsverzeichnis: eine
 dort abgelegte `matplotlibrc` würde die Charts verändern. Die App legt keine an.
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -28,13 +38,18 @@ from typing import Final
 from platformdirs import user_cache_dir
 
 from sampling_tool import __version__
-from sampling_tool.resources import is_frozen
+from sampling_tool.resources import is_frozen, package_resource
 from sampling_tool.ui import recent
 
 # matplotlib sperrt den Cache beim Schreiben über eine Lock-Datei und wartet
 # bis zu 5 s auf sie. Bleibt sie nach einem Absturz liegen, wartete jeder
 # weitere Start – eine so alte Sperre gehört keinem laufenden Schreibvorgang.
 _STALE_LOCK_SECONDS: Final[float] = 60.0
+
+#: Ordner der mitgelieferten Font-Liste im Paket (Ziel im Spec).
+SHIPPED_FONTLIST_DIR: Final[str] = "mpl_fontlist"
+
+logger = logging.getLogger(__name__)
 
 
 def use_persistent_font_cache() -> Path | None:
@@ -59,8 +74,39 @@ def use_persistent_font_cache() -> Path | None:
         _remove_stale_locks(cache_dir)
     except OSError:
         return None
+    install_shipped_fontlist(cache_dir)
     os.environ["MPLCONFIGDIR"] = str(cache_dir)
     return cache_dir
+
+
+def install_shipped_fontlist(cache_dir: Path) -> Path | None:
+    """Kopiert die mitgelieferte Font-Liste nach `cache_dir`, falls dort noch
+    keine Datei gleichen Namens liegt.
+
+    Nur im gebauten Programm. Eine vorhandene Datei wird nie überschrieben –
+    sie stammt von matplotlib selbst oder von einem früheren Start. Atomar
+    (Temp-Datei, dann `os.replace`), damit ein parallel startendes matplotlib
+    nie eine halbe Datei liest. Ein Fehler wird geloggt und sonst ignoriert.
+    Gibt die neu angelegte Datei zurück, sonst `None`.
+    """
+    if not is_frozen():
+        return None
+    installed: Path | None = None
+    for shipped in sorted(package_resource(SHIPPED_FONTLIST_DIR).glob("fontlist-v*.json")):
+        target = cache_dir / shipped.name
+        if target.exists():
+            continue
+        partial = cache_dir / f"{shipped.name}.{os.getpid()}.partial"
+        try:
+            shutil.copyfile(shipped, partial)
+            os.replace(partial, target)
+        except OSError:
+            logger.warning("Shipped font list could not be copied to %s", target, exc_info=True)
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+            continue
+        installed = target
+    return installed
 
 
 def _remove_stale_locks(cache_dir: Path) -> None:
