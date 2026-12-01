@@ -22,6 +22,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 import zlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -145,7 +146,13 @@ def _check_reportlab(_tmp: Path) -> str:
 
 
 def _check_matplotlib(_tmp: Path) -> str:
+    # Gemessen wird der Import samt Font-Liste – das ist die Wartezeit vor dem
+    # ersten Dashboard (Sprint 100).
+    started = time.perf_counter()
     import matplotlib
+    import matplotlib.font_manager
+
+    import_s = time.perf_counter() - started
 
     from sampling_tool.io.charts import render_bar_chart_bytes
 
@@ -153,7 +160,9 @@ def _check_matplotlib(_tmp: Path) -> str:
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("matplotlib hat kein PNG erzeugt")
     _check_font_cache_is_relocatable(Path(matplotlib.get_cachedir()))
-    return f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte"
+    return (
+        f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte, Import {import_s:.2f} s"
+    )
 
 
 def _check_font_cache_is_relocatable(cache_dir: Path) -> None:
