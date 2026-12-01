@@ -28,6 +28,7 @@ pytestmark = pytest.mark.unit
 _EXPECTED_CHECKS = (
     "pillow",
     "briefpapier",
+    "briefpapier_format",
     "pypdf",
     "reportlab",
     "matplotlib",
@@ -340,3 +341,19 @@ class TestShippedFontlistUsed:
         installed_into = Path(seen["installed_into"])
         assert installed_into.name.startswith("sampling-self-check-mpl-")
         assert seen["env_at_install"] == seen["env_at_run"] == str(installed_into)
+
+
+class TestBriefpapierFormatCheck:
+    """Sprint 100: der Hochformat-Hinweis braucht Pillow und pypdf im Paket."""
+
+    def test_gruen_mit_beiden_komponenten(self, tmp_path: Path) -> None:
+        detail = self_check._check_briefpapier_format(tmp_path)
+        assert "Hochformat" in detail
+
+    @pytest.mark.parametrize("module", ["PIL", "pypdf"])
+    def test_rot_ohne_komponente(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: str
+    ) -> None:
+        monkeypatch.setitem(sys.modules, module, None)
+        with pytest.raises(RuntimeError, match="nicht erkannt"):
+            self_check._check_briefpapier_format(tmp_path)

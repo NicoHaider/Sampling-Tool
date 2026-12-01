@@ -120,6 +120,31 @@ def _check_briefpapier(tmp: Path) -> str:
     return f"{DEFAULT_BRIEFPAPIER.name} und PNG validiert"
 
 
+def _check_briefpapier_format(tmp: Path) -> str:
+    """Hochformat-Hinweis der Einstellungen (Sprint 100): läuft über Pillow und
+    pypdf statt über Qt-Plugins – fehlt eines davon im Paket, fiele das sonst
+    nur als stumm fehlender Hinweis auf."""
+    from sampling_tool.config import DEFAULT_BRIEFPAPIER
+    from sampling_tool.io.briefpapier import is_portrait_briefpapier
+
+    portrait = tmp / "hochformat.png"
+    portrait.write_bytes(_png_bytes(4, 6))
+    landscape = tmp / "querformat.png"
+    landscape.write_bytes(_png_bytes(6, 4))
+    # Der mitgelieferte Platzhalter ist A4 hoch.
+    expected = {DEFAULT_BRIEFPAPIER: True, portrait: True, landscape: False}
+    wrong = [
+        f"{path.name} (erwartet {'hoch' if is_portrait else 'quer'})"
+        for path, is_portrait in expected.items()
+        if is_portrait_briefpapier(path) != is_portrait
+    ]
+    if wrong:
+        raise RuntimeError(
+            f"Format nicht erkannt: {', '.join(wrong)} – fehlt Pillow oder pypdf im Paket?"
+        )
+    return f"Hochformat erkannt ({DEFAULT_BRIEFPAPIER.name}, PNG), Querformat-PNG richtig"
+
+
 def _check_pypdf(_tmp: Path) -> str:
     import pypdf
 
@@ -287,6 +312,7 @@ def _check_pyqt(_tmp: Path) -> str:
 CHECKS: Final[tuple[tuple[str, Callable[[Path], str]], ...]] = (
     ("pillow", _check_pillow),
     ("briefpapier", _check_briefpapier),
+    ("briefpapier_format", _check_briefpapier_format),
     ("pypdf", _check_pypdf),
     ("reportlab", _check_reportlab),
     ("matplotlib", _check_matplotlib),
