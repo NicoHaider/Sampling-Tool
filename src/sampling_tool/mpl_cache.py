@@ -10,8 +10,10 @@ Selbsttest prüft das im Paket).
 
 Der Ordner trägt die App-Version: matplotlib verwirft einen Cache nur, wenn
 sich die Version seines Cache-Formats ändert, nicht bei jedem matplotlib-Update
-oder geändertem Schriftsatz im Paket. Jede App-Version baut ihren Cache deshalb
-einmal neu.
+oder geändertem Schriftsatz im Paket. Weil `__version__` nicht bei jedem Build
+steigt, hängt seit Sprint 100 zusätzlich eine Prüfsumme der mitgelieferten
+Font-Liste am Ordnernamen (`0.8.0-1a2b3c4d`): ändert ein Build den Schriftsatz
+oder matplotlib, bekommt er einen neuen Ordner mit seiner eigenen Liste.
 
 Seit Sprint 100 liefert das Paket eine Font-Liste mit (`fontlist-v<N>.json`,
 nur die Schriften im Paket, erzeugt von `scripts/build_mpl_fontlist.py`).
@@ -32,6 +34,7 @@ import os
 import shutil
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Final
 
@@ -65,18 +68,49 @@ def use_persistent_font_cache() -> Path | None:
     cache_dir = (
         Path(user_cache_dir(appname=recent.APP_NAME, appauthor=recent.APP_AUTHOR))
         / "matplotlib"
-        / __version__
+        / _cache_dir_name()
     )
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         if not os.access(cache_dir, os.W_OK):
+            _install_into_hook_dir()
             return None
         _remove_stale_locks(cache_dir)
     except OSError:
+        _install_into_hook_dir()
         return None
     install_shipped_fontlist(cache_dir)
     os.environ["MPLCONFIGDIR"] = str(cache_dir)
     return cache_dir
+
+
+def _shipped_fontlists() -> list[Path]:
+    return sorted(package_resource(SHIPPED_FONTLIST_DIR).glob("fontlist-v*.json"))
+
+
+def _cache_dir_name() -> str:
+    """App-Version, mit mitgelieferter Liste zusätzlich deren CRC32.
+
+    CRC32 statt hashlib: es geht nur um das Erkennen eines anderen Builds, und
+    OpenSSL fehlt seit Sprint 99 im Paket.
+    """
+    checksum = 0
+    shipped = _shipped_fontlists()
+    try:
+        for fontlist in shipped:
+            checksum = zlib.crc32(fontlist.read_bytes(), checksum)
+    except OSError:
+        return __version__
+    return f"{__version__}-{checksum:08x}" if shipped else __version__
+
+
+def _install_into_hook_dir() -> None:
+    """Fallback, wenn der dauerhafte Ordner nicht geht: die Liste wenigstens in
+    das Temp-Verzeichnis des PyInstaller-Hooks legen – sonst liest matplotlib
+    bei jedem Start alle Systemschriften ein."""
+    hook_dir = os.environ.get("MPLCONFIGDIR")
+    if hook_dir and Path(hook_dir).is_dir():
+        install_shipped_fontlist(Path(hook_dir))
 
 
 def install_shipped_fontlist(cache_dir: Path) -> Path | None:
@@ -92,7 +126,7 @@ def install_shipped_fontlist(cache_dir: Path) -> Path | None:
     if not is_frozen():
         return None
     installed: Path | None = None
-    for shipped in sorted(package_resource(SHIPPED_FONTLIST_DIR).glob("fontlist-v*.json")):
+    for shipped in _shipped_fontlists():
         target = cache_dir / shipped.name
         if target.exists():
             continue
