@@ -6,6 +6,8 @@ Build:
 """
 
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -195,6 +197,47 @@ def _keep_in_bundle(entry):
 
 a.binaries = [entry for entry in a.binaries if _keep_in_bundle(entry)]
 a.datas = [entry for entry in a.datas if _keep_in_bundle(entry)]
+
+# ---------------------------------------------------------------------------
+# matplotlib-Font-Liste (Sprint 100). Ohne sie liest matplotlib nach jeder
+# Installation beim ersten Dashboard alle Systemschriften ein (macOS ca. 8 s).
+# Der Generator bekommt genau die Schriften, die nach dem Filter oben im Paket
+# bleiben; `mpl_cache.install_shipped_fontlist` legt die Liste zur Laufzeit in
+# den Cache-Ordner. Die Datei entsteht bei jedem Build neu (Pfadtrenner je
+# Plattform) und wird nicht committet.
+# ---------------------------------------------------------------------------
+_MPL_DATA_DESTINATION = "matplotlib/mpl-data/"
+_MPL_FONTLIST_BUILD_DIR = ROOT / "build" / "mpl_fontlist"
+
+
+def _bundled_mpl_fontlist(datas):
+    destinations = (entry[0].replace("\\", "/") for entry in datas)
+    kept_fonts = sorted(
+        destination[len(_MPL_DATA_DESTINATION) :]
+        for destination in destinations
+        if destination.startswith(_MPL_DATA_DESTINATION + "fonts/")
+    )
+    shutil.rmtree(_MPL_FONTLIST_BUILD_DIR, ignore_errors=True)
+    _MPL_FONTLIST_BUILD_DIR.mkdir(parents=True)
+    keep_file = _MPL_FONTLIST_BUILD_DIR / "kept_fonts.txt"
+    keep_file.write_text("\n".join(kept_fonts) + "\n", encoding="utf-8")
+    out_dir = _MPL_FONTLIST_BUILD_DIR / "out"
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "build_mpl_fontlist.py"),
+            "--keep-file",
+            str(keep_file),
+            "--out",
+            str(out_dir),
+        ],
+        check=True,
+    )
+    (fontlist,) = out_dir.glob("fontlist-v*.json")
+    return [(f"sampling_tool/mpl_fontlist/{fontlist.name}", str(fontlist), "DATA")]
+
+
+a.datas = [*a.datas, *_bundled_mpl_fontlist(a.datas)]
 
 pyz = PYZ(a.pure)
 

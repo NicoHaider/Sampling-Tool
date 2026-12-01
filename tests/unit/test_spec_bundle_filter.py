@@ -124,3 +124,19 @@ class TestSpecBundleFilter:
         assert "exclude_binaries=True" in source
         assert "upx=True" not in source
         assert "optimize=0" in source
+
+
+class TestSpecShipsMplFontlist:
+    """Sprint 100: der Spec erzeugt die Font-Liste aus den bleibenden Schriften."""
+
+    def test_generator_laeuft_nach_dem_filter_und_vor_dem_paketieren(self) -> None:
+        source = SPEC_PATH.read_text(encoding="utf-8")
+        filtered = source.index("a.datas = [entry for entry in a.datas if _keep_in_bundle")
+        bundled = source.index("a.datas = [*a.datas, *_bundled_mpl_fontlist(a.datas)]")
+        packaged = source.index("pyz = PYZ(")
+        assert filtered < bundled < packaged
+        assert '"build_mpl_fontlist.py"' in source
+        assert 'f"sampling_tool/mpl_fontlist/{fontlist.name}"' in source
+        # Die bleibenden Schriften kommen aus dem gefilterten `a.datas`, nicht
+        # aus einer zweiten Namensliste.
+        assert "--keep-file" in source
