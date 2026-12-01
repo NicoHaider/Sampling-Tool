@@ -160,9 +160,37 @@ def _check_matplotlib(_tmp: Path) -> str:
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("matplotlib hat kein PNG erzeugt")
     _check_font_cache_is_relocatable(Path(matplotlib.get_cachedir()))
-    return (
-        f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte, Import {import_s:.2f} s"
+    fontlist = _check_shipped_fontlist_used(
+        [entry.fname for entry in matplotlib.font_manager.fontManager.ttflist],
+        Path(matplotlib.get_data_path()),
     )
+    return (
+        f"matplotlib {matplotlib.__version__}: Chart mit {len(png)} Byte, "
+        f"Import {import_s:.2f} s, {fontlist}"
+    )
+
+
+def _check_shipped_fontlist_used(fnames: list[str], data_dir: Path) -> str:
+    """Im Paket: matplotlib hat die mitgelieferte Font-Liste übernommen (Sprint 100).
+
+    Die Liste enthält nur Schriften aus dem matplotlib-Datenordner des Pakets.
+    Hätte matplotlib sie verworfen und neu aufgebaut, stünden Systemschriften
+    darin – das ist der Nachweis, nicht die gemessene Zeit.
+    """
+    from sampling_tool.resources import is_frozen
+
+    if not is_frozen():
+        return "Font-Liste selbst aufgebaut (Quellcode-Lauf)"
+    root = data_dir.resolve()
+    foreign = [fname for fname in fnames if not Path(fname).resolve().is_relative_to(root)]
+    if foreign:
+        raise RuntimeError(
+            f"matplotlib hat die Font-Liste neu aufgebaut ({len(foreign)} Systemschriften, "
+            f"z. B. {foreign[0]}) – die mitgelieferte Liste fehlt oder passt nicht"
+        )
+    if not fnames:
+        raise RuntimeError("Font-Liste ist leer")
+    return f"Font-Liste aus dem Paket übernommen ({len(fnames)} Schriften)"
 
 
 def _check_font_cache_is_relocatable(cache_dir: Path) -> None:
@@ -283,6 +311,25 @@ def run_self_check() -> SelfCheckReport:
     return SelfCheckReport(ok=all(r.ok for r in results), checks=results)
 
 
+def _use_own_mpl_config_dir(mpl_dir: Path) -> None:
+    """Leerer Konfigurationsordner für matplotlib, im Paket mit der
+    mitgelieferten Font-Liste – wie beim ersten Start nach einer Installation.
+
+    Im Paket hat PyInstallers matplotlib-Hook `MPLCONFIGDIR` schon auf ein
+    eigenes Temp-Verzeichnis gesetzt; ein `setdefault` griffe dort nie
+    (Sprint 100). Im Quellcode-Lauf bleibt ein gesetzter Wert stehen, damit
+    Tests einen gemeinsamen Font-Cache nutzen können.
+    """
+    from sampling_tool import mpl_cache
+    from sampling_tool.resources import is_frozen
+
+    if is_frozen():
+        os.environ["MPLCONFIGDIR"] = str(mpl_dir)
+        mpl_cache.install_shipped_fontlist(mpl_dir)
+    else:
+        os.environ.setdefault("MPLCONFIGDIR", str(mpl_dir))
+
+
 def run_entry(report_path: Path) -> int:
     """Einstieg für `--self-check <pfad>`: Bericht als JSON nach `report_path`.
 
@@ -290,11 +337,11 @@ def run_entry(report_path: Path) -> int:
     und stdout dort verloren geht. 0 = alles grün, 1 = mindestens ein Check
     rot, 2 = der Bericht ließ sich nicht schreiben.
 
-    matplotlib legt beim ersten Import seinen Font-Cache im Benutzerprofil an;
-    im eigenen Prozess des Selbsttests landet er im Temp-Verzeichnis.
+    matplotlib legt beim ersten Import seinen Font-Cache an; im Selbsttest
+    landet er im eigenen Temp-Verzeichnis (`_use_own_mpl_config_dir`).
     """
     with tempfile.TemporaryDirectory(prefix="sampling-self-check-mpl-") as mpl_dir:
-        os.environ.setdefault("MPLCONFIGDIR", mpl_dir)
+        _use_own_mpl_config_dir(Path(mpl_dir))
         report = run_self_check()
     try:
         report_path.parent.mkdir(parents=True, exist_ok=True)
