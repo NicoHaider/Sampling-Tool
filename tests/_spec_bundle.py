@@ -49,11 +49,12 @@ def kept_mpl_fonts(data_dir: Path) -> list[str]:
     """Schriftdateien unter `data_dir/fonts`, die im Paket bleiben – relativ zu
     `data_dir` mit `/`, genau wie der Spec sie dem Font-Listen-Generator gibt."""
     kept = []
-    for path in sorted((data_dir / "fonts").rglob("*")):
+    for path in (data_dir / "fonts").rglob("*"):
         relative = path.relative_to(data_dir).as_posix()
         if path.is_file() and not is_dropped(MPL_DATA_DESTINATION + relative):
             kept.append(relative)
-    return kept
+    # Strings sortieren wie der Spec: `WindowsPath` vergliche ohne Groß-/Kleinschreibung.
+    return sorted(kept)
 
 
 def spec_function(name: str) -> Any:
