@@ -232,17 +232,22 @@ _MPL_DATA_DESTINATION = "matplotlib/mpl-data/"
 _MPL_FONTLIST_BUILD_DIR = ROOT / "build" / "mpl_fontlist"
 
 
-def _bundled_mpl_fontlist(datas):
+def _kept_mpl_fonts(datas):
+    """Schriften im Paket, relativ zum matplotlib-Datenordner mit `/`
+    (tests/unit/test_spec_bundle_filter.py führt genau diese Funktion aus)."""
     destinations = (entry[0].replace("\\", "/") for entry in datas)
-    kept_fonts = sorted(
+    return sorted(
         destination[len(_MPL_DATA_DESTINATION) :]
         for destination in destinations
         if destination.startswith(_MPL_DATA_DESTINATION + "fonts/")
     )
+
+
+def _bundled_mpl_fontlist(datas):
     shutil.rmtree(_MPL_FONTLIST_BUILD_DIR, ignore_errors=True)
-    _MPL_FONTLIST_BUILD_DIR.mkdir(parents=True)
+    _MPL_FONTLIST_BUILD_DIR.mkdir(parents=True, exist_ok=True)
     keep_file = _MPL_FONTLIST_BUILD_DIR / "kept_fonts.txt"
-    keep_file.write_text("\n".join(kept_fonts) + "\n", encoding="utf-8")
+    keep_file.write_text("\n".join(_kept_mpl_fonts(datas)) + "\n", encoding="utf-8")
     out_dir = _MPL_FONTLIST_BUILD_DIR / "out"
     subprocess.run(
         [

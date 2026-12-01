@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
-from tests._spec_bundle import SPEC_PATH, drop_patterns, excluded_modules, is_dropped
+from tests._spec_bundle import (
+    SPEC_PATH,
+    drop_patterns,
+    excluded_modules,
+    is_dropped,
+    kept_mpl_fonts,
+    spec_function,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -187,3 +195,28 @@ class TestSpecShipsMplFontlist:
         # Die bleibenden Schriften kommen aus dem gefilterten `a.datas`, nicht
         # aus einer zweiten Namensliste.
         assert "--keep-file" in source
+
+    def test_keep_liste_des_specs_mit_mac_und_windows_pfaden(self) -> None:
+        kept_mpl_fonts_of = spec_function("_kept_mpl_fonts")
+        datas = [
+            ("matplotlib/mpl-data/fonts/ttf/DejaVuSans.ttf", "quelle", "DATA"),
+            ("matplotlib\\mpl-data\\fonts\\ttf\\cmr10.ttf", "quelle", "DATA"),
+            ("matplotlib/mpl-data/matplotlibrc", "quelle", "DATA"),
+            ("matplotlib/mpl-data/images/home.png", "quelle", "DATA"),
+            ("resources/fonts/fremd.ttf", "quelle", "DATA"),
+        ]
+        assert kept_mpl_fonts_of(datas) == ["fonts/ttf/DejaVuSans.ttf", "fonts/ttf/cmr10.ttf"]
+
+    @pytest.mark.parametrize("separator", ["/", "\\"])
+    def test_keep_liste_des_specs_gleicht_der_testhilfe(self, separator: str) -> None:
+        import matplotlib
+
+        data_dir = Path(matplotlib.get_data_path())
+        datas = [
+            (destination.replace("/", separator), str(path), "DATA")
+            for path in sorted(data_dir.rglob("*"))
+            if path.is_file()
+            for destination in ["matplotlib/mpl-data/" + path.relative_to(data_dir).as_posix()]
+            if not is_dropped(destination)
+        ]
+        assert spec_function("_kept_mpl_fonts")(datas) == kept_mpl_fonts(data_dir)

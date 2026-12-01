@@ -193,7 +193,8 @@ class TestShippedFontlist:
 
         second = mpl_cache.use_persistent_font_cache()
 
-        assert first is not None and second is not None
+        assert first is not None
+        assert second is not None
         assert first != second
         assert first.parent == second.parent == cache_root / "matplotlib"
         assert first.name.startswith(f"{__version__}-")

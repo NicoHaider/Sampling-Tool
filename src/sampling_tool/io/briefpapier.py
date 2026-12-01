@@ -189,9 +189,11 @@ def _validate_pdf_parseable(path: Path) -> None:
     try:
         size = _first_pdf_page_size(path)
     except (pypdf_errors.FileNotDecryptedError, pypdf_errors.DependencyError) as exc:
-        # `DependencyError`: verschlüsselt mit einem Verfahren (AES), für das
-        # pypdf ohne `cryptography` keinen Schlüssel hat – für den Anwender
-        # dasselbe wie ein Passwort.
+        # `DependencyError`: verschlüsselt mit AES, das pypdf ohne `cryptography`
+        # (bewusst keine Abhängigkeit) nicht entschlüsseln kann. Das trifft auch
+        # ein AES-PDF, das nur die Bearbeitung sperrt; verwendbar ist es hier so
+        # wenig wie eines mit Öffnen-Passwort, die Abhilfe (Version ohne Schutz)
+        # ist dieselbe.
         raise BriefpapierError(
             f"Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: "
             f"{path.name}. Bitte eine Version ohne Passwort wählen."

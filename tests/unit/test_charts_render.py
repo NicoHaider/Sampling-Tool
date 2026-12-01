@@ -20,8 +20,8 @@ from typing import Any, Final
 import matplotlib
 import pytest
 
+from tests._mpl_fontlist import run_generator
 from tests._spec_bundle import is_dropped, kept_mpl_fonts
-from tests.unit.test_build_mpl_fontlist import run_generator
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
 

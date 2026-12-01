@@ -54,3 +54,28 @@ def kept_mpl_fonts(data_dir: Path) -> list[str]:
         if path.is_file() and not is_dropped(MPL_DATA_DESTINATION + relative):
             kept.append(relative)
     return kept
+
+
+def spec_function(name: str) -> Any:
+    """Eine reine Hilfsfunktion des Specs, ausführbar gemacht.
+
+    Der Spec läuft nur unter PyInstaller. Damit die Tests dieselbe Funktion
+    ausführen, die der Build benutzt, wird ihr Quelltext per `ast` gelesen und
+    mit den literalen Konstanten des Specs als Globals kompiliert.
+    """
+    tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
+    namespace: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                try:
+                    namespace[target.id] = ast.literal_eval(node.value)
+                except ValueError:
+                    continue
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            module = ast.Module(body=[node], type_ignores=[])
+            exec(compile(module, str(SPEC_PATH), "exec"), namespace)
+            return namespace[name]
+    raise AssertionError(f"Funktion {name} fehlt in {SPEC_PATH.name}")

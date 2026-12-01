@@ -13,31 +13,12 @@ import matplotlib
 import pytest
 from matplotlib.font_manager import FontManager
 
+from tests._mpl_fontlist import run_generator
 from tests._spec_bundle import MPL_DATA_DESTINATION, is_dropped, kept_mpl_fonts
 
 pytestmark = [pytest.mark.unit, pytest.mark.slow]
 
-REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
-GENERATOR: Final[Path] = REPO_ROOT / "scripts" / "build_mpl_fontlist.py"
 EXPECTED_NAME: Final[str] = f"fontlist-v{FontManager.__version__}.json"
-
-
-def run_generator(
-    keep: list[str], out_dir: Path, caller_config_dir: Path
-) -> subprocess.CompletedProcess[str]:
-    keep_file = out_dir.parent / f"{out_dir.name}-keep.txt"
-    keep_file.write_text("\n".join(keep) + "\n", encoding="utf-8")
-    env = {**os.environ, "MPLCONFIGDIR": str(caller_config_dir)}
-    return subprocess.run(
-        [sys.executable, str(GENERATOR), "--keep-file", str(keep_file), "--out", str(out_dir)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        timeout=300,
-        check=False,
-    )
 
 
 @pytest.fixture(scope="module")
