@@ -179,18 +179,18 @@ der Selbsttest noch der Start-Smoke ein fehlendes jinja2 oder Export-Modul im Pa
 
 | Posten | Messwert | Grund |
 |---|---|---|
-| QtPdf + QtNetwork + `libqpdf` + `libqtuiotouchplugin` aus dem Paket | 9,2 MB | Der Hochformat-Hinweis für ein PDF-Briefpapier hängt am `qpdf`-Plugin. Entscheidung nötig: Hinweis für PDF aufgeben (Docstring und Test behaupten ohnehin, PDFs zeigten keinen) oder per pypdf erkennen |
-| übrige `imageformats`-Plugins | 1,63 MB | derselbe Hinweis für Fremdformate über „Alle Dateien" |
+| ~~QtPdf + QtNetwork + `libqpdf` + `libqtuiotouchplugin` aus dem Paket~~ **erledigt in Sprint 100** | 9,2 MB | Der Hochformat-Hinweis für ein PDF-Briefpapier hängt am `qpdf`-Plugin. Entscheidung nötig: Hinweis für PDF aufgeben (Docstring und Test behaupten ohnehin, PDFs zeigten keinen) oder per pypdf erkennen |
+| ~~übrige `imageformats`-Plugins~~ **erledigt in Sprint 100** | 1,63 MB | derselbe Hinweis für Fremdformate über „Alle Dateien" |
 | Kleinposten unter 1 MB (contourpy, `_qhull`/`_tri`, QtSvg, yaml, certifi, charset_normalizer, `sample_data`, numpy fft …) | 5,6 MB zusammen | je Posten unter der Grenze |
 | CJK-Codecs | 1,19 MB | nicht gegengeprüft |
 | fontTools / `backend_pdf` | ca. 2 MB | pypdf-Verhalten im Paket wiche von der Entwicklung ab |
 | AuditTrail: Sortierschlüssel vorberechnen, Haystack erst bei Suche | `refresh_views` 275 → 219 ms, Sortieren 545 → 333 ms (Prototyp, ca. 40 Zeilen) | Szenario unter 0,5 s |
 | Dashboard-Charts nur bei geänderten Daten rendern | 71 ms je Update | Szenario unter 0,5 s |
-| Erststart: Font-Cache im Hintergrund vorwärmen | einmalig ca. 8 s beim ersten Dashboard | eigener Entwurf nötig (Thread, Import-Sperre) |
+| ~~Erststart: Font-Cache im Hintergrund vorwärmen~~ **erledigt in Sprint 100** (mitgelieferte Font-Liste statt Vorwärmen) | einmalig ca. 8 s beim ersten Dashboard | eigener Entwurf nötig (Thread, Import-Sperre) |
 | numpy und python_calamine aus dem Start | 26 ms bzw. 12 ms | unter 50 ms; numpy nur mit Eingriff in `core/models.py` |
 | nur von Tests benutzter Code (alte Import-API, Snapshot-Restore, Preset-Konverter …) | ca. 235 Zeilen | Tests nicht ausschließlich |
 | `AuditLogger.log_correction` ohne Aufrufer in der App | 10 Zeilen | fachliche Entscheidung (Korrektur-Events haben keine Oberfläche) |
-| Fehler: passwortgeschütztes Briefpapier-PDF wirft `pypdf.errors.FileNotDecryptedError` statt einer Meldung | `briefpapier.py:133-137`, `settings_dialog.py:572/636` | bestehender Fehler, nicht Teil dieses Sprints |
+| ~~Fehler: passwortgeschütztes Briefpapier-PDF wirft~~ **erledigt in Sprint 100**: `pypdf.errors.FileNotDecryptedError` statt einer Meldung | `briefpapier.py:133-137`, `settings_dialog.py:572/636` | bestehender Fehler, nicht Teil dieses Sprints |
 | `CLAUDE.md` beschreibt Pie-Chart und entfernte Kompatibilitäts-Properties | – | kein Sprint-99-Fakt |
 | AuditTrail-PDF mit 10.000 Events | 1,5 min unter tracemalloc (real ca. 5 s laut früherer Analyse) | nicht neu gemessen, niedrige Priorität |
 
@@ -202,7 +202,7 @@ verändert).
 
 | Messgröße | Vorher | Nachher | Delta |
 |---|---:|---:|---:|
-| **Gebautes Paket: Prozessstart bis Start-Logeintrag (Median von 3, Mac)** | 8,38 s | 0,23 s | −8,15 s |
+| **Gebautes Paket: Prozessstart bis Start-Logeintrag (Median von 3, Mac)** | 8,38 s | 0,24 s¹ | −8,14 s |
 | Quellcode-Lauf: bis `MainWindow.show()` (Median von 7, offscreen) | 443 ms | 215 ms | −228 ms |
 | Quellcode-Lauf: Import der UI-Module | 346 ms | 118 ms | −228 ms |
 | Geladene schwere Module beim Start | PIL, jinja2, matplotlib, numpy, openpyxl, pypdf, python_calamine, reportlab | numpy, python_calamine | −6 |
@@ -246,8 +246,11 @@ Anmerkungen zu den Zahlen:
   Dafür müsste jemand im Paket ein Projekt öffnen (Smoke-Test Schritt 2: das erste Dashboard nach
   der Installation darf einmalig mehrere Sekunden brauchen, jedes weitere Öffnen und jeder weitere
   Programmstart nicht).
-- **Nicht belegt:** Windows. Die Filter-Muster sind gegen die Windows-Dateinamen getestet, das
-  Windows-Paket selbst prüft erst der Release-Workflow (Selbsttest + Start-Smoke).
+- **Windows (korrigiert in Sprint 100):** Selbsttest und Start-Smoke liefen im Release-Workflow
+  auf dem Branch grün. Die Startzeit des Windows-Pakets ist weiter nicht gemessen.
+
+¹ Korrigiert in Sprint 100: Der letzte Build vor dem Merge von Sprint 99 lag bei 0,24 s, nicht
+0,23 s.
 
 ## 7. Code-Review vor dem Merge
 
@@ -267,3 +270,121 @@ Vorgaben eingehalten (`core/rng.py`, `core/sampling.py`, `persistence/`, `pyproj
 | `mpl_cache.py` importiert `ui.recent` für zwei Konstanten | Backlog: `APP_NAME`/`APP_AUTHOR` nach `config.py` (so macht es auch `logging_setup.py`) |
 | Chart-Vergleichstest ist auf macOS schwächer (STIX ist dort Systemschrift), kostet ca. 16 s | bleibt; aussagekräftig ist der Lauf auf Windows und Linux |
 | alte Cache-Ordner früherer App-Versionen bleiben liegen (je ca. 0,2 MB) | Backlog |
+
+## 8. Nachtrag Sprint 100
+
+Basis `origin/main` = `49d46c9` (wie erwartet). Umgesetzt wurden drei Backlog-Posten: Font-Liste im
+Paket, QtPdf/QtNetwork/`imageformats` aus dem Paket, verständliche Meldung für ein
+passwortgeschütztes Briefpapier-PDF. Gemessen auf demselben Rechner (Apple M4, macOS 26), beide
+Pakete mit `python scripts/build_app.py` gebaut. Das Vorher-Paket enthält zusätzlich nur die
+Importdauer im Selbsttest-Bericht (erster Commit des Sprints, sonst identisch zu `49d46c9`).
+
+| Messgröße | Vorher | Nachher | Delta |
+|---|---:|---:|---:|
+| Paketgröße `dist/AuditSamplingTool` (Mac) | 102,24 MB | 90,74 MB | −11,50 MB (−11,3 %) |
+| Dateianzahl im Paket | 306 | 290 | −16 |
+| Selbsttest-Dauer im Paket (Mac, Median von 3, Wanduhr) | 9,20 s | 0,52 s | −8,68 s |
+| matplotlib-Import im Paket, leerer Cache-Ordner (Mac, Median von 3) | 8,14 s | 0,07 s | −8,07 s |
+| Start bis Start-Logeintrag (Mac, Median von 3, offscreen) | 0,31 s | 0,23 s | −0,08 s² |
+| Quellcode-Lauf: bis `MainWindow.show()` (Median von 7) | 0,215 s (Sprint 99) | 0,219 s | ±0 |
+| Selbsttest Windows (CI, entpacktes Artefakt) | 9 Checks grün | 10 Checks grün, matplotlib-Import 0,17 s, Liste übernommen | – |
+| Tests gesammelt / übersprungen (macOS) | 2.929 / 0 | 3.020 / 0 | +91 |
+
+² Der Start lädt matplotlib seit Sprint 99 nicht mehr; der Unterschied ist Messrauschen. Die
+Wartezeit, die dieser Sprint entfernt, lag beim ersten Dashboard nach einer Installation und steckt
+in der Zeile „matplotlib-Import".
+
+### Paket A: Font-Liste im Paket
+
+- `scripts/build_mpl_fontlist.py` baut beim Build in einem leeren `MPLCONFIGDIR` die vollständige
+  Font-Liste und behält nur die Schriften, die nach `BUNDLE_DROP_PATTERNS` im Paket bleiben. Der Spec
+  übergibt sie als Keep-Datei aus dem gefilterten `a.datas`; eine zweite Namensliste gibt es nicht.
+  Ergebnis auf dem Mac: 15 TTF, 0 AFM (`fontlist-v3.11.0.json`, Name aus
+  `FontManager.__version__`).
+- `mpl_cache.install_shipped_fontlist` kopiert die Liste atomar in den Cache-Ordner, wenn dort noch
+  keine Datei gleichen Namens liegt. Der Ordnername trägt seit dem Code-Review zusätzlich die CRC32
+  der Liste (`…/matplotlib/0.8.0-aecad052`), siehe 8.1. Am Paket geprüft mit umgeleitetem
+  Benutzerordner: der frische Cache-Ordner bekommt eine bytegleiche Kopie der Paketliste. Ist der
+  Ordner nicht beschreibbar, landet die Liste im Temp-Verzeichnis des PyInstaller-Hooks.
+- Selbsttest: `run_entry` setzt `MPLCONFIGDIR` im Paket jetzt explizit. **Befund:** PyInstallers
+  Hook `pyi_rth_mplconfig` setzt die Variable vor dem Programmstart immer selbst, das bisherige
+  `os.environ.setdefault(...)` griff im Paket also nie (der Selbsttest lief trotzdem in einem
+  leeren Temp-Ordner, nur in dem des Hooks). `_check_matplotlib` belegt im Paket, dass
+  `fontManager.ttflist` nur Schriften aus dem Datenordner des Pakets enthält, und meldet
+  „Font-Liste aus dem Paket übernommen (15 Schriften)".
+- Charts: mit der erzeugten Liste und dem gekürzten Datenordner bytegleich zum vollen Lauf
+  (`TestChartsRenderWithShippedFontlist`, auch Mathtext). Positiv-Kontrolle: fehlt in der Liste
+  `DejaVuSans-Bold.ttf`, weichen alle sechs Diagramme ab.
+- Bestandsnutzer mit Sprint-99-Paket haben unter `…/matplotlib/0.8.0` eine selbst gebaute,
+  vollständige Liste. Das neue Paket nutzt den Ordner mit Prüfsumme und legt dort seine eigene
+  Liste ab; der alte Ordner bleibt liegen (ca. 0,2 MB, Backlog aus Sprint 99).
+
+### Paket B: QtPdf raus
+
+- `io.briefpapier.is_portrait_briefpapier` liest das Format über Pillow (Bild-Header, gleiche
+  Pixelgrenze wie die Validierung) bzw. pypdf (erste Seite, `mediabox` wie
+  `_merge_briefpapier_pdf`), wirft nie. Der Einstellungsdialog prüft vorher, ob die Datei existiert.
+  `grep -rn QImageReader src`: vorher 2 Treffer, nachher 0.
+- `otool -L` über alle Mach-O-Dateien des Pakets: gegen QtNetwork linken nur `QtPdf` und
+  `plugins/generic/libqtuiotouchplugin` (TUIO-Touch, lädt Qt nur auf Anforderung). Qts eingebaute
+  Ressourcen sind 248 PNG, kein anderes Bildformat; PNG liest QtGui ohne Plugin. Deshalb entfallen
+  QtPdf, QtNetwork, das TUIO-Plugin und alle `imageformats`-Plugins. Kein `imageformats`-Plugin
+  musste bleiben.
+- Am Paket geprüft: keine Reste, keine hängenden Symlinks, kein `otool`-Verweis auf entfernte
+  Frameworks, `codesign --verify --deep --strict` Exit 0, Offscreen-Start ohne Plugin-Ladefehler
+  (`QT_DEBUG_PLUGINS=1`).
+- Neuer Selbsttest-Check `briefpapier_format` (10 Checks). Der mitgelieferte Platzhalter ist A4
+  **hoch** (595 × 842 pt); der Check erwartet dafür `True`.
+- **Befund (nicht geändert):** `_merge_briefpapier_pdf` beachtet `/Rotate` nicht und skaliert
+  Breite und Höhe getrennt. Ein PDF im Hochformat wird also auf A4 quer **verzerrt**, nicht
+  verkleinert. Der Hinweistext „Es wird verkleinert dargestellt" stimmt nur für Bilder
+  (`_draw_background` skaliert seitenverhältnistreu). Der Hinweis nutzt dieselbe Geometrie wie der
+  Merge, also auch ohne `/Rotate`.
+
+### Paket C: Geschütztes Briefpapier-PDF
+
+- Root-Cause bestätigt: `if not pages` stand außerhalb des `try`; erst die Seitenzählung löste die
+  `FileNotDecryptedError` aus (Traceback zeigt `briefpapier.py:136`).
+- Jetzt: Seitenzahl und erste Seite (`mediabox`) im `try`. Öffnen-Passwort und `DependencyError`
+  ergeben „Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: <Datei>.
+  Bitte eine Version ohne Passwort wählen." Ein PDF nur mit Bearbeitungssperre bleibt gültig und
+  wird im AuditTrail-PDF eingebettet (Test prüft den Text des Briefpapiers im Export).
+- **Abweichung:** Beim AuditTrail-PDF-Export erscheint die Meldung nicht. `resolve_briefpapier`
+  fällt seit Sprint 47 bei jedem ungültigen eigenen Briefpapier still auf das Standard-Briefpapier
+  zurück (WARN-Log, jetzt mit der neuen Meldung als Grund). Der Export stürzt nicht ab. Eine
+  sichtbare Meldung dort wäre eine neue Verhaltensänderung und ist nicht Teil dieses Sprints.
+
+### Windows und Mac im Release-Workflow (Branch, Lauf 46628136614)
+
+- Build, Selbsttest (10/10) und Start-Smoke auf dem entpackten Artefakt grün, deutsche
+  Qt-Übersetzung geladen. Der Generator lief auch auf Windows (15 TTF, 0 AFM); der matplotlib-Check
+  meldet „Font-Liste aus dem Paket übernommen (15 Schriften)", Import 0,17 s.
+- Im Artefakt fehlen `Qt6Pdf.dll`, `Qt6Network.dll`, `plugins/imageformats` und das TUIO-Plugin:
+  die Windows-Muster greifen, und ohne `Qt6Network.dll` startet das Paket. Kein Muster musste für
+  Windows zurückgenommen werden.
+- Entpacktes Windows-Paket: 130,7 MB in 375 Dateien (kein Vorher-Wert gemessen, daher kein Delta).
+- Im selben Lauf auf macOS (Runner): Selbsttest 10/10, Import 0,18 s, Liste übernommen, Start-Smoke
+  und Übersetzung grün. Der Mac-Job musste einmal neu gestartet werden (kein Runner frei).
+
+### Unbelegt
+
+- Das Dashboard im Paket nach einer frischen Installation (kein automatischer Lauf öffnet ein
+  Projekt): belegt ist, dass die Liste im Cache-Ordner landet und matplotlib sie im Selbsttest
+  übernimmt. Die Stoppuhr am echten Dashboard bleibt beim Smoke-Test.
+- Startzeit und erstes Dashboard auf Windows (Stoppuhr beim Smoke-Test).
+
+### 8.1 Code-Review vor dem Merge
+
+Ein unabhängiger Gegenleser hat den Diff `49d46c9..HEAD` geprüft: kein kritischer Befund, harte
+Vorgaben eingehalten.
+
+| Befund | Umgang |
+|---|---|
+| **Wichtig:** Der Cache-Ordner hängt an `__version__`, das seit Sprint 8 auf `0.8.0` steht. Eine einmal abgelegte Liste bliebe über spätere Builds mit anderem Schriftsatz oder matplotlib 3.11.x liegen (`FontManager.__version__` bleibt `3.11.0`); die Charts könnten dann vom geprüften Stand abweichen | umgesetzt: Ordnername `<Version>-<CRC32 der Liste>` (CRC32, weil OpenSSL im Paket fehlt). Die Sprint-99-Aussage „Jede App-Version baut ihren Cache einmal neu" stimmte damit nicht und ist im Docstring korrigiert |
+| Nicht beschreibbarer Cache-Ordner: Liste käme nie zum Einsatz | umgesetzt: Liste ins Temp-Verzeichnis des Hooks |
+| `mkdir` ohne `exist_ok` nach `rmtree(ignore_errors=True)` im Spec | umgesetzt |
+| Keep-Liste des Specs wurde in keinem Test ausgeführt | umgesetzt: reine Funktion `_kept_mpl_fonts`, Tests führen sie mit Mac- und Windows-Pfaden aus |
+| `run_generator` aus einem anderen Testmodul importiert | umgesetzt: `tests/_mpl_fontlist.py` |
+| AES-PDF, das nur die Bearbeitung sperrt, bekommt ohne `cryptography` die Passwort-Meldung | so verlangt (keine neue Abhängigkeit); Kommentar präzisiert. Ein AES-128-PDF nur mit Bearbeitungssperre könnte die Prüfung bestehen und beim Merge still entfallen (bestand schon vorher, nicht belegt) |
+| Zwischen Existenzprüfung und `os.replace` könnte ein parallel startendes matplotlib seine Liste schreiben, die dann ersetzt wird | bleibt: der Auftrag verlangt Temp-Datei plus `os.replace`; beide Listen sind gültig |
+| `CLAUDE.md` beschreibt die neuen Funktionen nicht | bleibt: `CLAUDE.md` wird in diesem Sprint nur korrigiert, nicht ergänzt; keine dortige Aussage ist durch den Sprint falsch geworden |
