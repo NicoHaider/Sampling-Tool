@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -26,6 +28,7 @@ pytestmark = pytest.mark.unit
 _EXPECTED_CHECKS = (
     "pillow",
     "briefpapier",
+    "briefpapier_format",
     "pypdf",
     "reportlab",
     "matplotlib",
@@ -260,3 +263,97 @@ class TestFontCacheIsRelocatable:
     def test_fehlender_cache_ist_rot(self, tmp_path: Path) -> None:
         with pytest.raises(RuntimeError, match="kein Font-Cache"):
             self_check._check_font_cache_is_relocatable(tmp_path)
+
+
+class TestShippedFontlistUsed:
+    """Sprint 100: im Paket belegt der Selbsttest, dass matplotlib die
+    mitgelieferte Font-Liste übernommen und nicht neu aufgebaut hat."""
+
+    @staticmethod
+    def _bundled_entries() -> list[Any]:
+        import matplotlib
+        from matplotlib import font_manager
+
+        root = os.path.realpath(matplotlib.get_data_path())
+        return [
+            e
+            for e in font_manager.fontManager.ttflist
+            if os.path.realpath(e.fname).startswith(root)
+        ]
+
+    def test_systemschrift_in_der_liste_ist_rot(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from matplotlib import font_manager
+
+        from sampling_tool import resources
+
+        bundled = self._bundled_entries()
+        system_font = dataclasses.replace(bundled[0], fname=str(tmp_path / "System.ttf"))
+        monkeypatch.setattr(resources, "is_frozen", lambda: True)
+        monkeypatch.setattr(font_manager.fontManager, "ttflist", [*bundled, system_font])
+
+        with pytest.raises(RuntimeError, match="neu aufgebaut"):
+            self_check._check_matplotlib(tmp_path)
+
+    def test_nur_paket_schriften_ist_gruen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from matplotlib import font_manager
+
+        from sampling_tool import resources
+
+        monkeypatch.setattr(resources, "is_frozen", lambda: True)
+        monkeypatch.setattr(font_manager.fontManager, "ttflist", self._bundled_entries())
+
+        detail = self_check._check_matplotlib(tmp_path)
+
+        assert "Font-Liste aus dem Paket übernommen" in detail
+
+    def test_quellcode_lauf_nennt_die_eigene_liste(self, tmp_path: Path) -> None:
+        detail = self_check._check_matplotlib(tmp_path)
+        assert "Font-Liste selbst aufgebaut (Quellcode-Lauf)" in detail
+
+    def test_run_entry_im_paket_nimmt_eigenen_ordner_mit_liste(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # PyInstallers matplotlib-Hook hat MPLCONFIGDIR schon gesetzt, bevor
+        # `run_entry` läuft – ein `setdefault` griffe dort nie.
+        from sampling_tool import mpl_cache, resources
+
+        monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "vom-hook"))
+        monkeypatch.setattr(resources, "is_frozen", lambda: True)
+        seen: dict[str, Path | str] = {}
+
+        def _install(cache_dir: Path) -> None:
+            seen["installed_into"] = cache_dir
+            seen["env_at_install"] = os.environ["MPLCONFIGDIR"]
+
+        def _report() -> self_check.SelfCheckReport:
+            seen["env_at_run"] = os.environ["MPLCONFIGDIR"]
+            return self_check.SelfCheckReport(ok=True, checks=())
+
+        monkeypatch.setattr(mpl_cache, "install_shipped_fontlist", _install)
+        monkeypatch.setattr(self_check, "run_self_check", _report)
+
+        assert self_check.run_entry(tmp_path / "bericht.json") == 0
+
+        installed_into = Path(seen["installed_into"])
+        assert installed_into.name.startswith("sampling-self-check-mpl-")
+        assert seen["env_at_install"] == seen["env_at_run"] == str(installed_into)
+
+
+class TestBriefpapierFormatCheck:
+    """Sprint 100: der Hochformat-Hinweis braucht Pillow und pypdf im Paket."""
+
+    def test_gruen_mit_beiden_komponenten(self, tmp_path: Path) -> None:
+        detail = self_check._check_briefpapier_format(tmp_path)
+        assert "Hochformat" in detail
+
+    @pytest.mark.parametrize("module", ["PIL", "pypdf"])
+    def test_rot_ohne_komponente(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: str
+    ) -> None:
+        monkeypatch.setitem(sys.modules, module, None)
+        with pytest.raises(RuntimeError, match="nicht erkannt"):
+            self_check._check_briefpapier_format(tmp_path)

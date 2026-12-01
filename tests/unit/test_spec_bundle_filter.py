@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
-from tests._spec_bundle import SPEC_PATH, drop_patterns, excluded_modules, is_dropped
+from tests._spec_bundle import (
+    SPEC_PATH,
+    drop_patterns,
+    excluded_modules,
+    is_dropped,
+    kept_mpl_fonts,
+    spec_function,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -28,12 +36,34 @@ KEPT = (
     "PIL/.dylibs/libjpeg.62.4.0.dylib",
     "PIL/.dylibs/libtiff.6.dylib",
     "PIL/.dylibs/libz.1.3.1.dylib",
-    "PyQt6/Qt6/lib/QtPdf.framework/Versions/A/QtPdf",
-    "PyQt6/Qt6/lib/QtNetwork.framework/Versions/A/QtNetwork",
-    "PyQt6/Qt6/bin/Qt6Pdf.dll",
-    "PyQt6/Qt6/plugins/imageformats/libqjpeg.dylib",
-    "PyQt6/Qt6/plugins/imageformats/libqpdf.dylib",
     "PyQt6/Qt6/plugins/platforms/libqoffscreen.dylib",
+    # Sprint 100: was nach dem Entfernen von QtPdf/QtNetwork/imageformats bleibt
+    "PyQt6/Qt6/lib/QtCore.framework/Versions/A/QtCore",
+    "PyQt6/Qt6/lib/QtGui.framework/Versions/A/QtGui",
+    "PyQt6/Qt6/lib/QtWidgets.framework/Versions/A/QtWidgets",
+    "PyQt6/Qt6/lib/QtDBus.framework/Versions/A/QtDBus",
+    "PyQt6/Qt6/lib/QtSvg.framework/Versions/A/QtSvg",
+    "QtCore",
+    "QtGui",
+    "QtWidgets",
+    "QtDBus",
+    "QtSvg",
+    "PyQt6/Qt6/bin/Qt6Core.dll",
+    "PyQt6/Qt6/bin/Qt6Gui.dll",
+    "PyQt6/Qt6/bin/Qt6Widgets.dll",
+    "PyQt6/Qt6/bin/Qt6Svg.dll",
+    "PyQt6/QtCore.abi3.so",
+    "PyQt6/QtGui.abi3.so",
+    "PyQt6/QtGui.pyd",
+    "PyQt6/QtWidgets.pyd",
+    "PyQt6/Qt6/plugins/platforms/libqcocoa.dylib",
+    "PyQt6/Qt6/plugins/platforms/qwindows.dll",
+    "PyQt6/Qt6/plugins/platforms/qoffscreen.dll",
+    "PyQt6/Qt6/plugins/styles/libqmacstyle.dylib",
+    "PyQt6/Qt6/plugins/styles/qmodernwindowsstyle.dll",
+    "PyQt6/Qt6/plugins/iconengines/libqsvgicon.dylib",
+    "PyQt6/Qt6/plugins/iconengines/qsvgicon.dll",
+    "sampling_tool/mpl_fontlist/fontlist-v3.11.0.json",
     "libsqlite3.dylib",
     "sqlite3.dll",
     "python3.13/lib-dynload/_sqlite3.cpython-313-darwin.so",
@@ -80,6 +110,28 @@ DROPPED = (
     "matplotlib/mpl-data/fonts/ttf/DejaVuSansMono-Oblique.ttf",
     "matplotlib/mpl-data/fonts/afm/ptmr8a.afm",
     "matplotlib/mpl-data/fonts/pdfcorefonts/Courier.afm",
+    # Sprint 100: QtPdf + QtNetwork samt Verweisen an der Paketwurzel (Mac)
+    "PyQt6/Qt6/lib/QtPdf.framework/Versions/A/QtPdf",
+    "PyQt6/Qt6/lib/QtPdf.framework/QtPdf",
+    "PyQt6/Qt6/lib/QtPdf.framework/Resources/Info.plist",
+    "PyQt6/Qt6/lib/QtNetwork.framework/Versions/A/QtNetwork",
+    "PyQt6/Qt6/lib/QtNetwork.framework/Resources/Info.plist",
+    "QtPdf",
+    "QtNetwork",
+    "PyQt6/Qt6/bin/Qt6Pdf.dll",
+    "PyQt6/Qt6/bin/Qt6Network.dll",
+    # Qt-Bildformat-Plugins (Mac + Windows), inkl. qpdf
+    "PyQt6/Qt6/plugins/imageformats/libqpdf.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqjpeg.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqsvg.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqmacheif.dylib",
+    "PyQt6/Qt6/plugins/imageformats/qpdf.dll",
+    "PyQt6/Qt6/plugins/imageformats/qjpeg.dll",
+    "PyQt6/Qt6/plugins/imageformats/qico.dll",
+    "PyQt6/Qt6/plugins/imageformats/qsvg.dll",
+    # TUIO-Touch (linkt gegen QtNetwork)
+    "PyQt6/Qt6/plugins/generic/libqtuiotouchplugin.dylib",
+    "PyQt6/Qt6/plugins/generic/qtuiotouchplugin.dll",
 )
 
 
@@ -103,6 +155,9 @@ class TestSpecBundleFilter:
         assert is_dropped("PyQt6\\Qt6\\translations\\qtbase_fr.qm")
         assert not is_dropped("PyQt6\\Qt6\\translations\\qtbase_de.qm")
         assert is_dropped("matplotlib\\mpl-data\\fonts\\afm\\ptmr8a.afm")
+        assert is_dropped("PyQt6\\Qt6\\bin\\Qt6Pdf.dll")
+        assert is_dropped("PyQt6\\Qt6\\plugins\\imageformats\\qjpeg.dll")
+        assert not is_dropped("PyQt6\\Qt6\\bin\\Qt6Gui.dll")
 
     def test_ausgeschlossene_module(self) -> None:
         assert set(excluded_modules()) == {
@@ -124,3 +179,44 @@ class TestSpecBundleFilter:
         assert "exclude_binaries=True" in source
         assert "upx=True" not in source
         assert "optimize=0" in source
+
+
+class TestSpecShipsMplFontlist:
+    """Sprint 100: der Spec erzeugt die Font-Liste aus den bleibenden Schriften."""
+
+    def test_generator_laeuft_nach_dem_filter_und_vor_dem_paketieren(self) -> None:
+        source = SPEC_PATH.read_text(encoding="utf-8")
+        filtered = source.index("a.datas = [entry for entry in a.datas if _keep_in_bundle")
+        bundled = source.index("a.datas = [*a.datas, *_bundled_mpl_fontlist(a.datas)]")
+        packaged = source.index("pyz = PYZ(")
+        assert filtered < bundled < packaged
+        assert '"build_mpl_fontlist.py"' in source
+        assert 'f"sampling_tool/mpl_fontlist/{fontlist.name}"' in source
+        # Die bleibenden Schriften kommen aus dem gefilterten `a.datas`, nicht
+        # aus einer zweiten Namensliste.
+        assert "--keep-file" in source
+
+    def test_keep_liste_des_specs_mit_mac_und_windows_pfaden(self) -> None:
+        kept_mpl_fonts_of = spec_function("_kept_mpl_fonts")
+        datas = [
+            ("matplotlib/mpl-data/fonts/ttf/DejaVuSans.ttf", "quelle", "DATA"),
+            ("matplotlib\\mpl-data\\fonts\\ttf\\cmr10.ttf", "quelle", "DATA"),
+            ("matplotlib/mpl-data/matplotlibrc", "quelle", "DATA"),
+            ("matplotlib/mpl-data/images/home.png", "quelle", "DATA"),
+            ("resources/fonts/fremd.ttf", "quelle", "DATA"),
+        ]
+        assert kept_mpl_fonts_of(datas) == ["fonts/ttf/DejaVuSans.ttf", "fonts/ttf/cmr10.ttf"]
+
+    @pytest.mark.parametrize("separator", ["/", "\\"])
+    def test_keep_liste_des_specs_gleicht_der_testhilfe(self, separator: str) -> None:
+        import matplotlib
+
+        data_dir = Path(matplotlib.get_data_path())
+        datas = [
+            (destination.replace("/", separator), str(path), "DATA")
+            for path in sorted(data_dir.rglob("*"))
+            if path.is_file()
+            for destination in ["matplotlib/mpl-data/" + path.relative_to(data_dir).as_posix()]
+            if not is_dropped(destination)
+        ]
+        assert spec_function("_kept_mpl_fonts")(datas) == kept_mpl_fonts(data_dir)

@@ -20,7 +20,8 @@ from typing import Any, Final
 import matplotlib
 import pytest
 
-from tests._spec_bundle import is_dropped
+from tests._mpl_fontlist import run_generator
+from tests._spec_bundle import is_dropped, kept_mpl_fonts
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
 
@@ -62,17 +63,31 @@ fonts = sorted({
     for entry in font_manager.fontManager.ttflist
     if os.path.realpath(entry.fname).startswith(root)
 })
+foreign = sorted({
+    entry.fname
+    for entry in font_manager.fontManager.ttflist
+    if not os.path.realpath(entry.fname).startswith(root)
+})
 print(json.dumps({
     "sha": {name: hashlib.sha256(png).hexdigest() for name, png in charts.items()},
     "sizes": {name: len(png) for name, png in charts.items()},
     "bundled_fonts": fonts,
+    "foreign_fonts": foreign,
 }))
 """
 
 
-def _render(tmp_path: Path, name: str, data_dir: Path | None) -> dict[str, Any]:
+def _render(
+    tmp_path: Path, name: str, data_dir: Path | None, fontlist: Path | None = None
+) -> dict[str, Any]:
     env = dict(os.environ)
-    env["MPLCONFIGDIR"] = str(tmp_path / f"mplconfig-{name}")
+    config_dir = tmp_path / f"mplconfig-{name}"
+    env["MPLCONFIGDIR"] = str(config_dir)
+    if fontlist is not None:
+        # Wie `mpl_cache.install_shipped_fontlist` im Paket: die Liste liegt
+        # schon im Cache-Ordner, bevor matplotlib geladen wird.
+        config_dir.mkdir()
+        shutil.copyfile(fontlist, config_dir / fontlist.name)
     env.pop("CHART_TEST_MPL_DATA", None)
     if data_dir is not None:
         env["CHART_TEST_MPL_DATA"] = str(data_dir)
@@ -128,3 +143,26 @@ class TestChartsRenderUnchanged:
         assert "DejaVuSans.ttf" in reduced["bundled_fonts"]
         assert all(size > 500 for size in reduced["sizes"].values())
         assert reduced["sha"] == full["sha"]
+
+
+@pytest.mark.unit
+@pytest.mark.slow
+class TestChartsRenderWithShippedFontlist:
+    """Sprint 100: mit der mitgelieferten Font-Liste (nur Paket-Schriften, keine
+    Systemschrift) rendern die Charts bytegleich zum vollen Lauf."""
+
+    def test_png_bytes_gleich_mit_mitgelieferter_liste(self, tmp_path: Path) -> None:
+        stripped = tmp_path / "mpl-data"
+        _stripped_copy(stripped)
+        keep = kept_mpl_fonts(Path(matplotlib.get_data_path()))
+        generated = run_generator(keep, tmp_path / "fontlist", tmp_path / "aufrufer")
+        assert generated.returncode == 0, generated.stdout + generated.stderr
+        (fontlist,) = (tmp_path / "fontlist").glob("fontlist-v*.json")
+
+        full = _render(tmp_path, "voll", None)
+        shipped = _render(tmp_path, "paket", stripped, fontlist)
+
+        assert shipped["foreign_fonts"] == [], "matplotlib hat die Liste neu aufgebaut"
+        listed = {Path(e["fname"]).name for e in json.loads(fontlist.read_text())["ttflist"]}
+        assert set(shipped["bundled_fonts"]) == listed
+        assert shipped["sha"] == full["sha"]

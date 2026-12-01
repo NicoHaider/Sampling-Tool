@@ -9,14 +9,17 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 
+from sampling_tool.config import DEFAULT_BRIEFPAPIER
 from sampling_tool.io import briefpapier as bp
 from sampling_tool.io.briefpapier import (
     BriefpapierConfig,
     BriefpapierError,
     briefpapier_from_path,
     get_default_briefpapier,
+    is_portrait_briefpapier,
     validate_briefpapier,
 )
+from tests._briefpapier_files import ENCRYPTED_PDF_TEXT, encrypted_pdf, pdf_of_size
 
 pytestmark = pytest.mark.integration
 
@@ -330,3 +333,144 @@ class TestValidBriefpapierUnchanged:
         monkeypatch.setattr(bp, "BRIEFPAPIER_MAX_IMAGE_PIXELS", 50)
         with pytest.raises(BriefpapierError, match="zu groß"):
             validate_briefpapier(big)
+
+
+# ---------------------------------------------------------------------------
+# Sprint 100 / C: passwortgeschütztes Briefpapier-PDF
+# ---------------------------------------------------------------------------
+
+_PROTECTED_MESSAGE = (
+    "Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: {name}. "
+    "Bitte eine Version ohne Passwort wählen."
+)
+
+
+class TestProtectedPdf:
+    def test_oeffnen_passwort_wird_mit_klarer_meldung_abgelehnt(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "geschuetzt.pdf", user_password="geheim")
+
+        with pytest.raises(BriefpapierError) as info:
+            validate_briefpapier(pdf)
+
+        assert str(info.value) == _PROTECTED_MESSAGE.format(name="geschuetzt.pdf")
+
+    def test_nur_bearbeitungssperre_bleibt_gueltig_und_wird_eingebettet(
+        self, tmp_path: Path
+    ) -> None:
+        from pypdf import PdfReader
+
+        from sampling_tool.core.models import Engagement
+        from sampling_tool.io.pdf_report import AuditTrailPDF
+
+        pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="")
+        assert PdfReader(str(pdf)).is_encrypted
+
+        validate_briefpapier(pdf)  # darf nicht werfen
+
+        engagement = Engagement(auditor_name="Prüferin", client_name="Mandant GmbH", id=1)
+        out = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=pdf)).render(
+            engagement, [], tmp_path / "audit.pdf"
+        )
+        text = PdfReader(str(out)).pages[0].extract_text()
+        assert ENCRYPTED_PDF_TEXT in text, "Briefpapier liegt nicht im Hintergrund"
+
+    def test_fehlende_entschluesselungs_komponente_ergibt_dieselbe_meldung(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # AES ohne `cryptography` lässt sich hier nicht erzeugen – pypdf meldet
+        # dann beim Lesen `DependencyError`.
+        import pypdf
+        from pypdf.errors import DependencyError
+
+        pdf = _make_valid_pdf(tmp_path / "aes.pdf")
+
+        def _needs_cryptography(*_args: object, **_kwargs: object) -> None:
+            raise DependencyError("cryptography>=3.1 is required for AES algorithm")
+
+        monkeypatch.setattr(pypdf, "PdfReader", _needs_cryptography)
+
+        with pytest.raises(BriefpapierError) as info:
+            validate_briefpapier(pdf)
+
+        assert str(info.value) == _PROTECTED_MESSAGE.format(name="aes.pdf")
+
+    def test_anderer_lesefehler_behaelt_die_bisherige_meldung(self, tmp_path: Path) -> None:
+        pdf = _make_corrupt_pdf(tmp_path / "kaputt.pdf")
+
+        with pytest.raises(BriefpapierError, match=r"konnte nicht gelesen werden: kaputt\.pdf"):
+            validate_briefpapier(pdf)
+
+
+# ---------------------------------------------------------------------------
+# Sprint 100 / B.1: Hochformat Qt-frei erkennen
+# ---------------------------------------------------------------------------
+
+
+def _image_of_size(path: Path, width: int, height: int, fmt: str) -> Path:
+    from PIL import Image
+
+    Image.new("RGB", (width, height), color=(255, 255, 255)).save(path, format=fmt)
+    return path
+
+
+class TestIsPortraitBriefpapier:
+    @pytest.mark.parametrize(
+        ("name", "fmt"), [("brief.png", "PNG"), ("brief.jpg", "JPEG"), ("brief.JPEG", "JPEG")]
+    )
+    def test_bild_hoch_und_quer(self, tmp_path: Path, name: str, fmt: str) -> None:
+        hoch = _image_of_size(tmp_path / f"hoch-{name}", 210, 297, fmt)
+        quer = _image_of_size(tmp_path / f"quer-{name}", 297, 210, fmt)
+        quadrat = _image_of_size(tmp_path / f"quadrat-{name}", 200, 200, fmt)
+
+        assert is_portrait_briefpapier(hoch) is True
+        assert is_portrait_briefpapier(quer) is False
+        assert is_portrait_briefpapier(quadrat) is False
+
+    def test_pdf_hoch_und_quer(self, tmp_path: Path) -> None:
+        assert is_portrait_briefpapier(pdf_of_size(tmp_path / "hoch.pdf", 595, 842)) is True
+        assert is_portrait_briefpapier(pdf_of_size(tmp_path / "quer.pdf", 842, 595)) is False
+
+    def test_pdf_nur_mit_bearbeitungssperre_wird_gelesen(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="", width=595, height=842)
+        assert is_portrait_briefpapier(pdf) is True
+
+    def test_platzhalter_ist_hochformat(self) -> None:
+        # Der mitgelieferte Platzhalter ist A4 hoch – der Selbsttest baut darauf.
+        assert is_portrait_briefpapier(DEFAULT_BRIEFPAPIER) is True
+
+    @pytest.mark.parametrize("kind", ["fehlt", "kaputt_pdf", "stummel_pdf", "kaputt_png", "gif"])
+    def test_unlesbares_ergibt_false_ohne_ausnahme(self, tmp_path: Path, kind: str) -> None:
+        path = {
+            "fehlt": lambda: tmp_path / "gibt_es_nicht.pdf",
+            "kaputt_pdf": lambda: _make_corrupt_pdf(tmp_path / "kaputt.pdf"),
+            "stummel_pdf": lambda: _write(tmp_path / "stummel.pdf", b"%PDF-1.4\n"),
+            "kaputt_png": lambda: _make_corrupt_png(tmp_path / "kaputt.png"),
+            "gif": lambda: _image_of_size(tmp_path / "hoch.gif", 210, 297, "GIF"),
+        }[kind]()
+        assert is_portrait_briefpapier(path) is False
+
+    def test_geschuetztes_pdf_ergibt_false(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "geheim.pdf", user_password="x", width=595, height=842)
+        assert is_portrait_briefpapier(pdf) is False
+
+    def test_bild_ueber_der_pixelgrenze_ergibt_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hoch = _image_of_size(tmp_path / "hoch.png", 10, 20, "PNG")
+        monkeypatch.setattr(bp, "BRIEFPAPIER_MAX_IMAGE_PIXELS", 100)
+        assert is_portrait_briefpapier(hoch) is False
+
+    def test_fehlende_komponente_ergibt_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hoch_png = _image_of_size(tmp_path / "hoch.png", 210, 297, "PNG")
+        hoch_pdf = pdf_of_size(tmp_path / "hoch.pdf", 595, 842)
+        monkeypatch.setitem(sys.modules, "PIL", None)
+        monkeypatch.setitem(sys.modules, "pypdf", None)
+        assert is_portrait_briefpapier(hoch_png) is False
+        assert is_portrait_briefpapier(hoch_pdf) is False
+
+
+def _write(path: Path, payload: bytes) -> Path:
+    path.write_bytes(payload)
+    return path

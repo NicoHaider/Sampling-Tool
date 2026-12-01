@@ -6,6 +6,8 @@ Build:
 """
 
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -160,6 +162,28 @@ BUNDLE_DROP_PATTERNS = (
         "Schriftmetriken für das PostScript-/PDF-Backend; Charts entstehen nur als "
         "PNG über Agg. 1,4 MB.",
     ),
+    (
+        r"(^|/)(QtPdf|QtNetwork)(\.framework/|$)",
+        "QtPdf und QtNetwork (Mac, auch als Verweis an der Paketwurzel): QtPdf brauchte nur "
+        "das qpdf-Plugin für den Hochformat-Hinweis, der seit Sprint 100 Pillow/pypdf nutzt. "
+        "Gegen QtNetwork linken laut otool -L nur QtPdf und das TUIO-Plugin. 8,6 MB.",
+    ),
+    (
+        r"(^|/)Qt6(Pdf|Network)\.dll$",
+        "Dieselben beiden Qt-Module auf Windows (Qt6Pdf.dll, Qt6Network.dll).",
+    ),
+    (
+        r"^PyQt6/Qt6/plugins/imageformats/",
+        "Qt-Bildformat-Plugins (JPEG, PDF, SVG, GIF, ICO, …): kein Code lädt mehr ein Bild "
+        "über Qt aus einer Datei; Qts eingebaute Ressourcen sind PNG, das QtGui ohne Plugin "
+        "liest (Charts: QImage.fromData PNG). 2,2 MB.",
+    ),
+    (
+        r"^PyQt6/Qt6/plugins/generic/(lib)?qtuiotouchplugin\.",
+        "TUIO-Touch-Eingabe über das Netzwerk: Qt lädt generische Plugins nur auf "
+        "ausdrückliche Anforderung (-plugin / QT_QPA_GENERIC_PLUGINS); linkt gegen QtNetwork. "
+        "0,1 MB.",
+    ),
 )
 
 excludes = [
@@ -195,6 +219,52 @@ def _keep_in_bundle(entry):
 
 a.binaries = [entry for entry in a.binaries if _keep_in_bundle(entry)]
 a.datas = [entry for entry in a.datas if _keep_in_bundle(entry)]
+
+# ---------------------------------------------------------------------------
+# matplotlib-Font-Liste (Sprint 100). Ohne sie liest matplotlib nach jeder
+# Installation beim ersten Dashboard alle Systemschriften ein (macOS ca. 8 s).
+# Der Generator bekommt genau die Schriften, die nach dem Filter oben im Paket
+# bleiben; `mpl_cache.install_shipped_fontlist` legt die Liste zur Laufzeit in
+# den Cache-Ordner. Die Datei entsteht bei jedem Build neu (Pfadtrenner je
+# Plattform) und wird nicht committet.
+# ---------------------------------------------------------------------------
+_MPL_DATA_DESTINATION = "matplotlib/mpl-data/"
+_MPL_FONTLIST_BUILD_DIR = ROOT / "build" / "mpl_fontlist"
+
+
+def _kept_mpl_fonts(datas):
+    """Schriften im Paket, relativ zum matplotlib-Datenordner mit `/`
+    (tests/unit/test_spec_bundle_filter.py führt genau diese Funktion aus)."""
+    destinations = (entry[0].replace("\\", "/") for entry in datas)
+    return sorted(
+        destination[len(_MPL_DATA_DESTINATION) :]
+        for destination in destinations
+        if destination.startswith(_MPL_DATA_DESTINATION + "fonts/")
+    )
+
+
+def _bundled_mpl_fontlist(datas):
+    shutil.rmtree(_MPL_FONTLIST_BUILD_DIR, ignore_errors=True)
+    _MPL_FONTLIST_BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    keep_file = _MPL_FONTLIST_BUILD_DIR / "kept_fonts.txt"
+    keep_file.write_text("\n".join(_kept_mpl_fonts(datas)) + "\n", encoding="utf-8")
+    out_dir = _MPL_FONTLIST_BUILD_DIR / "out"
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "build_mpl_fontlist.py"),
+            "--keep-file",
+            str(keep_file),
+            "--out",
+            str(out_dir),
+        ],
+        check=True,
+    )
+    (fontlist,) = out_dir.glob("fontlist-v*.json")
+    return [(f"sampling_tool/mpl_fontlist/{fontlist.name}", str(fontlist), "DATA")]
+
+
+a.datas = [*a.datas, *_bundled_mpl_fontlist(a.datas)]
 
 pyz = PYZ(a.pure)
 
