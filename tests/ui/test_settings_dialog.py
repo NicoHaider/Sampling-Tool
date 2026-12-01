@@ -29,6 +29,7 @@ from sampling_tool.ui.dialogs.settings_dialog import (
     SettingsDialog,
 )
 from sampling_tool.ui.settings_store import AppSettings, load_settings, save_settings
+from tests._briefpapier_files import encrypted_pdf
 
 pytestmark = pytest.mark.ui
 
@@ -877,3 +878,46 @@ class TestEngagementsDirField:
         other = tmp_path / "anderer" / "Ordner"
         dialog._engagements_dir.setText(str(other))
         assert dialog._engagements_dir.toolTip() == str(other)
+
+
+class TestProtectedBriefpapierRealPath:
+    """Sprint 100 / C: passwortgeschütztes PDF über den echten Speichern-Pfad."""
+
+    def test_speichern_zeigt_die_meldung_und_uebernimmt_nichts(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pdf = encrypted_pdf(tmp_path / "geschuetzt.pdf", user_password="geheim")
+        warnings: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            QMessageBox, "warning", lambda _parent, title, text, *_a: warnings.append((title, text))
+        )
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(pdf))
+
+        dialog._on_accept()
+
+        assert warnings == [
+            (
+                "Ungültiges Briefpapier",
+                "Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: "
+                "geschuetzt.pdf. Bitte eine Version ohne Passwort wählen.",
+            )
+        ]
+        assert dialog.get_settings() is None
+
+    def test_pdf_nur_mit_bearbeitungssperre_wird_gespeichert(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="")
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        dialog._radio_custom.setChecked(True)
+        dialog._custom_briefpapier.setText(str(pdf))
+
+        dialog._on_accept()
+
+        result = dialog.get_settings()
+        assert result is not None
+        assert result.custom_briefpapier_path == pdf

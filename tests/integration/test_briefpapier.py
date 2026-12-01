@@ -17,6 +17,7 @@ from sampling_tool.io.briefpapier import (
     get_default_briefpapier,
     validate_briefpapier,
 )
+from tests._briefpapier_files import ENCRYPTED_PDF_TEXT, encrypted_pdf
 
 pytestmark = pytest.mark.integration
 
@@ -330,3 +331,69 @@ class TestValidBriefpapierUnchanged:
         monkeypatch.setattr(bp, "BRIEFPAPIER_MAX_IMAGE_PIXELS", 50)
         with pytest.raises(BriefpapierError, match="zu groß"):
             validate_briefpapier(big)
+
+
+# ---------------------------------------------------------------------------
+# Sprint 100 / C: passwortgeschütztes Briefpapier-PDF
+# ---------------------------------------------------------------------------
+
+_PROTECTED_MESSAGE = (
+    "Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: {name}. "
+    "Bitte eine Version ohne Passwort wählen."
+)
+
+
+class TestProtectedPdf:
+    def test_oeffnen_passwort_wird_mit_klarer_meldung_abgelehnt(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "geschuetzt.pdf", user_password="geheim")
+
+        with pytest.raises(BriefpapierError) as info:
+            validate_briefpapier(pdf)
+
+        assert str(info.value) == _PROTECTED_MESSAGE.format(name="geschuetzt.pdf")
+
+    def test_nur_bearbeitungssperre_bleibt_gueltig_und_wird_eingebettet(
+        self, tmp_path: Path
+    ) -> None:
+        from pypdf import PdfReader
+
+        from sampling_tool.core.models import Engagement
+        from sampling_tool.io.pdf_report import AuditTrailPDF
+
+        pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="")
+        assert PdfReader(str(pdf)).is_encrypted
+
+        validate_briefpapier(pdf)  # darf nicht werfen
+
+        engagement = Engagement(auditor_name="Prüferin", client_name="Mandant GmbH", id=1)
+        out = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=pdf)).render(
+            engagement, [], tmp_path / "audit.pdf"
+        )
+        text = PdfReader(str(out)).pages[0].extract_text()
+        assert ENCRYPTED_PDF_TEXT in text, "Briefpapier liegt nicht im Hintergrund"
+
+    def test_fehlende_entschluesselungs_komponente_ergibt_dieselbe_meldung(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # AES ohne `cryptography` lässt sich hier nicht erzeugen – pypdf meldet
+        # dann beim Lesen `DependencyError`.
+        import pypdf
+        from pypdf.errors import DependencyError
+
+        pdf = _make_valid_pdf(tmp_path / "aes.pdf")
+
+        def _needs_cryptography(*_args: object, **_kwargs: object) -> None:
+            raise DependencyError("cryptography>=3.1 is required for AES algorithm")
+
+        monkeypatch.setattr(pypdf, "PdfReader", _needs_cryptography)
+
+        with pytest.raises(BriefpapierError) as info:
+            validate_briefpapier(pdf)
+
+        assert str(info.value) == _PROTECTED_MESSAGE.format(name="aes.pdf")
+
+    def test_anderer_lesefehler_behaelt_die_bisherige_meldung(self, tmp_path: Path) -> None:
+        pdf = _make_corrupt_pdf(tmp_path / "kaputt.pdf")
+
+        with pytest.raises(BriefpapierError, match=r"konnte nicht gelesen werden: kaputt\.pdf"):
+            validate_briefpapier(pdf)

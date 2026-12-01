@@ -123,17 +123,43 @@ def _missing_decoder(component: str) -> BriefpapierError:
     )
 
 
+def _first_pdf_page_size(path: Path) -> tuple[float, float] | None:
+    """Breite und Höhe der ersten Seite, `None` bei 0 Seiten.
+
+    Dieselbe Geometrie wie `pdf_report._merge_briefpapier_pdf`: `mediabox`,
+    ohne `/Rotate`. Ein PDF, das sich ohne Passwort öffnen lässt (nur
+    Bearbeitungssperre), entschlüsselt pypdf selbst. Wirft die Fehler von pypdf.
+    """
+    from pypdf import PdfReader
+
+    pages = PdfReader(str(path)).pages
+    if len(pages) == 0:
+        return None
+    box = pages[0].mediabox
+    return float(box.width), float(box.height)
+
+
 def _validate_pdf_parseable(path: Path) -> None:
     # Lazy, damit pypdf/Pillow nicht schon beim App-Start geladen werden.
     try:
-        from pypdf import PdfReader
+        from pypdf import errors as pypdf_errors
     except ImportError as exc:
         raise _missing_decoder("pypdf") from exc
+    # Seitenzahl und erste Seite innerhalb der Fehlerbehandlung lesen: erst der
+    # Seitenzugriff stellt fest, dass ein PDF zum Öffnen ein Passwort braucht.
     try:
-        pages = PdfReader(str(path)).pages
+        size = _first_pdf_page_size(path)
+    except (pypdf_errors.FileNotDecryptedError, pypdf_errors.DependencyError) as exc:
+        # `DependencyError`: verschlüsselt mit einem Verfahren (AES), für das
+        # pypdf ohne `cryptography` keinen Schlüssel hat – für den Anwender
+        # dasselbe wie ein Passwort.
+        raise BriefpapierError(
+            f"Das Briefpapier-PDF ist passwortgeschützt und kann nicht verwendet werden: "
+            f"{path.name}. Bitte eine Version ohne Passwort wählen."
+        ) from exc
     except Exception as exc:
         raise BriefpapierError(f"Briefpapier-PDF konnte nicht gelesen werden: {path.name}") from exc
-    if not pages:
+    if size is None:
         raise BriefpapierError(f"Briefpapier-PDF hat keine Seiten: {path.name}")
 
 

@@ -3493,6 +3493,30 @@ class TestSettingsIntegration:
             f"{[r.message for r in warnings]}"
         )
 
+    def test_geschuetztes_briefpapier_beim_export_faellt_zurueck_ohne_absturz(
+        self,
+        window: MainWindow,
+        recent_store: RecentEngagementsStore,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Sprint 100 / C: ein schon gespeichertes, passwortgeschütztes Briefpapier
+        bricht den AuditTrail-Export nicht – der Export nimmt wie bei jedem
+        ungültigen Briefpapier das Default (Sprint 47), das Log nennt den Grund."""
+        from dataclasses import replace
+
+        from tests._briefpapier_files import encrypted_pdf
+
+        pdf = encrypted_pdf(tmp_path / "geschuetzt.pdf", user_password="geheim")
+        settings = replace(AppSettings.defaults(), custom_briefpapier_path=pdf)
+        controller = MainController(window, recent_store=recent_store, settings=settings)
+        with caplog.at_level("WARNING", logger="sampling_tool.ui.controllers.workspace_session"):
+            cfg = controller.session.resolve_briefpapier()
+
+        assert cfg is None or cfg.background_image != pdf
+        logged = "\n".join(caplog.text.splitlines())
+        assert "passwortgeschützt" in logged, logged
+
 
 class TestEngagementStateRestore:
     """Sprint 8.2 – aktiver Sample-State überlebt Schließen/Öffnen."""
