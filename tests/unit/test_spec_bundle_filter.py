@@ -28,12 +28,34 @@ KEPT = (
     "PIL/.dylibs/libjpeg.62.4.0.dylib",
     "PIL/.dylibs/libtiff.6.dylib",
     "PIL/.dylibs/libz.1.3.1.dylib",
-    "PyQt6/Qt6/lib/QtPdf.framework/Versions/A/QtPdf",
-    "PyQt6/Qt6/lib/QtNetwork.framework/Versions/A/QtNetwork",
-    "PyQt6/Qt6/bin/Qt6Pdf.dll",
-    "PyQt6/Qt6/plugins/imageformats/libqjpeg.dylib",
-    "PyQt6/Qt6/plugins/imageformats/libqpdf.dylib",
     "PyQt6/Qt6/plugins/platforms/libqoffscreen.dylib",
+    # Sprint 100: was nach dem Entfernen von QtPdf/QtNetwork/imageformats bleibt
+    "PyQt6/Qt6/lib/QtCore.framework/Versions/A/QtCore",
+    "PyQt6/Qt6/lib/QtGui.framework/Versions/A/QtGui",
+    "PyQt6/Qt6/lib/QtWidgets.framework/Versions/A/QtWidgets",
+    "PyQt6/Qt6/lib/QtDBus.framework/Versions/A/QtDBus",
+    "PyQt6/Qt6/lib/QtSvg.framework/Versions/A/QtSvg",
+    "QtCore",
+    "QtGui",
+    "QtWidgets",
+    "QtDBus",
+    "QtSvg",
+    "PyQt6/Qt6/bin/Qt6Core.dll",
+    "PyQt6/Qt6/bin/Qt6Gui.dll",
+    "PyQt6/Qt6/bin/Qt6Widgets.dll",
+    "PyQt6/Qt6/bin/Qt6Svg.dll",
+    "PyQt6/QtCore.abi3.so",
+    "PyQt6/QtGui.abi3.so",
+    "PyQt6/QtGui.pyd",
+    "PyQt6/QtWidgets.pyd",
+    "PyQt6/Qt6/plugins/platforms/libqcocoa.dylib",
+    "PyQt6/Qt6/plugins/platforms/qwindows.dll",
+    "PyQt6/Qt6/plugins/platforms/qoffscreen.dll",
+    "PyQt6/Qt6/plugins/styles/libqmacstyle.dylib",
+    "PyQt6/Qt6/plugins/styles/qmodernwindowsstyle.dll",
+    "PyQt6/Qt6/plugins/iconengines/libqsvgicon.dylib",
+    "PyQt6/Qt6/plugins/iconengines/qsvgicon.dll",
+    "sampling_tool/mpl_fontlist/fontlist-v3.11.0.json",
     "libsqlite3.dylib",
     "sqlite3.dll",
     "python3.13/lib-dynload/_sqlite3.cpython-313-darwin.so",
@@ -80,6 +102,28 @@ DROPPED = (
     "matplotlib/mpl-data/fonts/ttf/DejaVuSansMono-Oblique.ttf",
     "matplotlib/mpl-data/fonts/afm/ptmr8a.afm",
     "matplotlib/mpl-data/fonts/pdfcorefonts/Courier.afm",
+    # Sprint 100: QtPdf + QtNetwork samt Verweisen an der Paketwurzel (Mac)
+    "PyQt6/Qt6/lib/QtPdf.framework/Versions/A/QtPdf",
+    "PyQt6/Qt6/lib/QtPdf.framework/QtPdf",
+    "PyQt6/Qt6/lib/QtPdf.framework/Resources/Info.plist",
+    "PyQt6/Qt6/lib/QtNetwork.framework/Versions/A/QtNetwork",
+    "PyQt6/Qt6/lib/QtNetwork.framework/Resources/Info.plist",
+    "QtPdf",
+    "QtNetwork",
+    "PyQt6/Qt6/bin/Qt6Pdf.dll",
+    "PyQt6/Qt6/bin/Qt6Network.dll",
+    # Qt-Bildformat-Plugins (Mac + Windows), inkl. qpdf
+    "PyQt6/Qt6/plugins/imageformats/libqpdf.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqjpeg.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqsvg.dylib",
+    "PyQt6/Qt6/plugins/imageformats/libqmacheif.dylib",
+    "PyQt6/Qt6/plugins/imageformats/qpdf.dll",
+    "PyQt6/Qt6/plugins/imageformats/qjpeg.dll",
+    "PyQt6/Qt6/plugins/imageformats/qico.dll",
+    "PyQt6/Qt6/plugins/imageformats/qsvg.dll",
+    # TUIO-Touch (linkt gegen QtNetwork)
+    "PyQt6/Qt6/plugins/generic/libqtuiotouchplugin.dylib",
+    "PyQt6/Qt6/plugins/generic/qtuiotouchplugin.dll",
 )
 
 
@@ -103,6 +147,9 @@ class TestSpecBundleFilter:
         assert is_dropped("PyQt6\\Qt6\\translations\\qtbase_fr.qm")
         assert not is_dropped("PyQt6\\Qt6\\translations\\qtbase_de.qm")
         assert is_dropped("matplotlib\\mpl-data\\fonts\\afm\\ptmr8a.afm")
+        assert is_dropped("PyQt6\\Qt6\\bin\\Qt6Pdf.dll")
+        assert is_dropped("PyQt6\\Qt6\\plugins\\imageformats\\qjpeg.dll")
+        assert not is_dropped("PyQt6\\Qt6\\bin\\Qt6Gui.dll")
 
     def test_ausgeschlossene_module(self) -> None:
         assert set(excluded_modules()) == {

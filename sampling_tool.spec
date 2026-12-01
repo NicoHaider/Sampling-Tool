@@ -162,6 +162,28 @@ BUNDLE_DROP_PATTERNS = (
         "Schriftmetriken für das PostScript-/PDF-Backend; Charts entstehen nur als "
         "PNG über Agg. 1,4 MB.",
     ),
+    (
+        r"(^|/)(QtPdf|QtNetwork)(\.framework/|$)",
+        "QtPdf und QtNetwork (Mac, auch als Verweis an der Paketwurzel): QtPdf brauchte nur "
+        "das qpdf-Plugin für den Hochformat-Hinweis, der seit Sprint 100 Pillow/pypdf nutzt. "
+        "Gegen QtNetwork linken laut otool -L nur QtPdf und das TUIO-Plugin. 8,6 MB.",
+    ),
+    (
+        r"(^|/)Qt6(Pdf|Network)\.dll$",
+        "Dieselben beiden Qt-Module auf Windows (Qt6Pdf.dll, Qt6Network.dll).",
+    ),
+    (
+        r"^PyQt6/Qt6/plugins/imageformats/",
+        "Qt-Bildformat-Plugins (JPEG, PDF, SVG, GIF, ICO, …): kein Code lädt mehr ein Bild "
+        "über Qt aus einer Datei; Qts eingebaute Ressourcen sind PNG, das QtGui ohne Plugin "
+        "liest (Charts: QImage.fromData PNG). 2,2 MB.",
+    ),
+    (
+        r"^PyQt6/Qt6/plugins/generic/(lib)?qtuiotouchplugin\.",
+        "TUIO-Touch-Eingabe über das Netzwerk: Qt lädt generische Plugins nur auf "
+        "ausdrückliche Anforderung (-plugin / QT_QPA_GENERIC_PLUGINS); linkt gegen QtNetwork. "
+        "0,1 MB.",
+    ),
 )
 
 excludes = [
