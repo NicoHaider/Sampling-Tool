@@ -115,6 +115,45 @@ def validate_briefpapier(path: Path) -> None:
         _validate_image_parseable(path)
 
 
+def is_portrait_briefpapier(path: Path) -> bool:
+    """True, wenn das Briefpapier höher als breit ist (Hinweis im Einstellungsdialog).
+
+    Bilder (PNG/JPG): Größe aus dem Header über Pillow, ohne zu dekodieren.
+    PDFs: erste Seite über pypdf, dieselbe Geometrie wie der Merge in
+    `pdf_report._merge_briefpapier_pdf` (`mediabox`, ohne `/Rotate`). Qt-frei,
+    damit das Paket QtPdf und die Qt-Bildformat-Plugins nicht braucht
+    (Sprint 100). Wirft nie: nicht lesbare, geschützte, zu große oder unbekannte
+    Dateien ergeben `False` – die Fehlermeldung dazu kommt aus
+    `validate_briefpapier`.
+    """
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".pdf":
+            size = _first_pdf_page_size(path)
+        elif suffix in _SUFFIX_PRIORITY:
+            size = _image_size(path)
+        else:
+            return False
+    except Exception:
+        logger.debug("Briefpapier format not readable: %s", path.name, exc_info=True)
+        return False
+    if size is None:
+        return False
+    width, height = size
+    return height > width
+
+
+def _image_size(path: Path) -> tuple[int, int] | None:
+    """Breite und Höhe aus dem Bild-Header; `None` über der Pixelgrenze."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        width, height = img.size
+    if width * height > BRIEFPAPIER_MAX_IMAGE_PIXELS:
+        return None
+    return width, height
+
+
 def _missing_decoder(component: str) -> BriefpapierError:
     logger.error("Briefpapier validation impossible: %s is missing", component, exc_info=True)
     return BriefpapierError(

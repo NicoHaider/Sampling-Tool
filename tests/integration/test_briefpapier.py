@@ -9,15 +9,17 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 
+from sampling_tool.config import DEFAULT_BRIEFPAPIER
 from sampling_tool.io import briefpapier as bp
 from sampling_tool.io.briefpapier import (
     BriefpapierConfig,
     BriefpapierError,
     briefpapier_from_path,
     get_default_briefpapier,
+    is_portrait_briefpapier,
     validate_briefpapier,
 )
-from tests._briefpapier_files import ENCRYPTED_PDF_TEXT, encrypted_pdf
+from tests._briefpapier_files import ENCRYPTED_PDF_TEXT, encrypted_pdf, pdf_of_size
 
 pytestmark = pytest.mark.integration
 
@@ -397,3 +399,78 @@ class TestProtectedPdf:
 
         with pytest.raises(BriefpapierError, match=r"konnte nicht gelesen werden: kaputt\.pdf"):
             validate_briefpapier(pdf)
+
+
+# ---------------------------------------------------------------------------
+# Sprint 100 / B.1: Hochformat Qt-frei erkennen
+# ---------------------------------------------------------------------------
+
+
+def _image_of_size(path: Path, width: int, height: int, fmt: str) -> Path:
+    from PIL import Image
+
+    Image.new("RGB", (width, height), color=(255, 255, 255)).save(path, format=fmt)
+    return path
+
+
+class TestIsPortraitBriefpapier:
+    @pytest.mark.parametrize(
+        ("name", "fmt"), [("brief.png", "PNG"), ("brief.jpg", "JPEG"), ("brief.JPEG", "JPEG")]
+    )
+    def test_bild_hoch_und_quer(self, tmp_path: Path, name: str, fmt: str) -> None:
+        hoch = _image_of_size(tmp_path / f"hoch-{name}", 210, 297, fmt)
+        quer = _image_of_size(tmp_path / f"quer-{name}", 297, 210, fmt)
+        quadrat = _image_of_size(tmp_path / f"quadrat-{name}", 200, 200, fmt)
+
+        assert is_portrait_briefpapier(hoch) is True
+        assert is_portrait_briefpapier(quer) is False
+        assert is_portrait_briefpapier(quadrat) is False
+
+    def test_pdf_hoch_und_quer(self, tmp_path: Path) -> None:
+        assert is_portrait_briefpapier(pdf_of_size(tmp_path / "hoch.pdf", 595, 842)) is True
+        assert is_portrait_briefpapier(pdf_of_size(tmp_path / "quer.pdf", 842, 595)) is False
+
+    def test_pdf_nur_mit_bearbeitungssperre_wird_gelesen(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="", width=595, height=842)
+        assert is_portrait_briefpapier(pdf) is True
+
+    def test_platzhalter_ist_hochformat(self) -> None:
+        # Der mitgelieferte Platzhalter ist A4 hoch – der Selbsttest baut darauf.
+        assert is_portrait_briefpapier(DEFAULT_BRIEFPAPIER) is True
+
+    @pytest.mark.parametrize("kind", ["fehlt", "kaputt_pdf", "stummel_pdf", "kaputt_png", "gif"])
+    def test_unlesbares_ergibt_false_ohne_ausnahme(self, tmp_path: Path, kind: str) -> None:
+        path = {
+            "fehlt": lambda: tmp_path / "gibt_es_nicht.pdf",
+            "kaputt_pdf": lambda: _make_corrupt_pdf(tmp_path / "kaputt.pdf"),
+            "stummel_pdf": lambda: _write(tmp_path / "stummel.pdf", b"%PDF-1.4\n"),
+            "kaputt_png": lambda: _make_corrupt_png(tmp_path / "kaputt.png"),
+            "gif": lambda: _image_of_size(tmp_path / "hoch.gif", 210, 297, "GIF"),
+        }[kind]()
+        assert is_portrait_briefpapier(path) is False
+
+    def test_geschuetztes_pdf_ergibt_false(self, tmp_path: Path) -> None:
+        pdf = encrypted_pdf(tmp_path / "geheim.pdf", user_password="x", width=595, height=842)
+        assert is_portrait_briefpapier(pdf) is False
+
+    def test_bild_ueber_der_pixelgrenze_ergibt_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hoch = _image_of_size(tmp_path / "hoch.png", 10, 20, "PNG")
+        monkeypatch.setattr(bp, "BRIEFPAPIER_MAX_IMAGE_PIXELS", 100)
+        assert is_portrait_briefpapier(hoch) is False
+
+    def test_fehlende_komponente_ergibt_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hoch_png = _image_of_size(tmp_path / "hoch.png", 210, 297, "PNG")
+        hoch_pdf = pdf_of_size(tmp_path / "hoch.pdf", 595, 842)
+        monkeypatch.setitem(sys.modules, "PIL", None)
+        monkeypatch.setitem(sys.modules, "pypdf", None)
+        assert is_portrait_briefpapier(hoch_png) is False
+        assert is_portrait_briefpapier(hoch_pdf) is False
+
+
+def _write(path: Path, payload: bytes) -> Path:
+    path.write_bytes(payload)
+    return path
