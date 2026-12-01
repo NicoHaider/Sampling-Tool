@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, QSize
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -20,6 +20,7 @@ from pytestqt.qtbot import QtBot
 
 from sampling_tool.config import APP_NAME, APP_ORG
 from sampling_tool.ui._scaling import load_scaled_stylesheet
+from sampling_tool.ui.dialogs import settings_dialog
 from sampling_tool.ui.dialogs.settings_dialog import (
     _BRIEFPAPIER_FORMAT_HINT,
     _BRIEFPAPIER_PORTRAIT_HINT,
@@ -29,7 +30,7 @@ from sampling_tool.ui.dialogs.settings_dialog import (
     SettingsDialog,
 )
 from sampling_tool.ui.settings_store import AppSettings, load_settings, save_settings
-from tests._briefpapier_files import encrypted_pdf
+from tests._briefpapier_files import encrypted_pdf, pdf_of_size
 
 pytestmark = pytest.mark.ui
 
@@ -829,7 +830,7 @@ class TestBriefpapierFormatHint:
         assert result is not None
         assert result.custom_briefpapier_path == portrait
 
-    def test_pdf_and_missing_files_show_no_hint(
+    def test_unreadable_pdf_and_missing_files_show_no_hint(
         self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
     ) -> None:
         dialog = SettingsDialog(defaults)
@@ -921,3 +922,61 @@ class TestProtectedBriefpapierRealPath:
         result = dialog.get_settings()
         assert result is not None
         assert result.custom_briefpapier_path == pdf
+
+
+class _BlindImageReader:
+    """Wie das Paket ohne Qt-Bildformat-Plugins: Qt kann keine Datei lesen."""
+
+    def __init__(self, *_args: object) -> None:
+        pass
+
+    def size(self) -> QSize:
+        return QSize()
+
+
+class TestPortraitHintWithoutQt:
+    """Sprint 100 / B.2: der Hochformat-Hinweis kommt ohne Qt-Bildleser aus."""
+
+    @pytest.fixture(autouse=True)
+    def _qt_cannot_read_files(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(settings_dialog, "QImageReader", _BlindImageReader, raising=False)
+
+    def _dialog(self, qtbot: QtBot, defaults: AppSettings) -> SettingsDialog:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        dialog._radio_custom.setChecked(True)
+        return dialog
+
+    def test_pdf_hoch_zeigt_hinweis_pdf_quer_nicht(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = self._dialog(qtbot, defaults)
+        dialog._custom_briefpapier.setText(str(pdf_of_size(tmp_path / "hoch.pdf", 595, 842)))
+        assert not dialog._briefpapier_portrait_hint.isHidden()
+        assert dialog._briefpapier_portrait_hint.text() == _BRIEFPAPIER_PORTRAIT_HINT
+        dialog._custom_briefpapier.setText(str(pdf_of_size(tmp_path / "quer.pdf", 842, 595)))
+        assert dialog._briefpapier_portrait_hint.isHidden()
+
+    def test_png_hoch_zeigt_hinweis_png_quer_nicht(
+        self, qtbot: QtBot, defaults: AppSettings, tmp_path: Path
+    ) -> None:
+        dialog = self._dialog(qtbot, defaults)
+        dialog._custom_briefpapier.setText(str(_png_of_size(tmp_path / "hoch.png", 210, 297)))
+        assert not dialog._briefpapier_portrait_hint.isHidden()
+        dialog._custom_briefpapier.setText(str(_png_of_size(tmp_path / "quer.png", 297, 210)))
+        assert dialog._briefpapier_portrait_hint.isHidden()
+
+    def test_tippen_eines_fehlenden_pfads_liest_keine_datei(
+        self,
+        qtbot: QtBot,
+        defaults: AppSettings,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        dialog = self._dialog(qtbot, defaults)
+        calls: list[Path] = []
+        monkeypatch.setattr(settings_dialog, "is_portrait_briefpapier", calls.append)
+        for prefix in ("/", str(tmp_path), str(tmp_path / "ho"), str(tmp_path / "hoch.pd")):
+            dialog._custom_briefpapier.setText(prefix)
+        assert calls == []
+        assert dialog._briefpapier_portrait_hint.isHidden()

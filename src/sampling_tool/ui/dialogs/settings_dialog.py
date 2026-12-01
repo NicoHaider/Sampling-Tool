@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Final
 
 from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices, QImageReader, QResizeEvent
+from PyQt6.QtGui import QDesktopServices, QResizeEvent
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -46,7 +46,7 @@ from sampling_tool.io.bdo_locations import (
     default_location,
     locations,
 )
-from sampling_tool.io.briefpapier import validate_briefpapier
+from sampling_tool.io.briefpapier import is_portrait_briefpapier, validate_briefpapier
 from sampling_tool.io.sync_folders import SYNC_FOLDER_SETTINGS_HINT, sync_folder_hint
 from sampling_tool.logging_setup import log_file_path
 from sampling_tool.ui._dialog_buttons import mark_secondary, mark_secondary_buttons
@@ -99,15 +99,6 @@ _BRIEFPAPIER_FORMAT_HINT: Final[str] = (
 _BRIEFPAPIER_PORTRAIT_HINT: Final[str] = (
     "Das Briefpapier ist im Hochformat, der Report im Querformat. Es wird verkleinert dargestellt."
 )
-
-
-def _is_portrait_image(path: Path) -> bool:
-    """True, wenn `path` ein lesbares Bild ist, das höher als breit ist.
-
-    Liest nur den Header (keine Dekodierung). PDFs und unlesbare Dateien → False.
-    """
-    size = QImageReader(str(path)).size()
-    return size.isValid() and size.height() > size.width()
 
 
 def _select_combo_by_key(combo: QComboBox, key: str, fallback_key: str) -> None:
@@ -545,7 +536,15 @@ class SettingsDialog(QDialog):
 
     def _update_briefpapier_portrait_hint(self) -> None:
         text = self._custom_briefpapier.text().strip()
-        portrait = self._radio_custom.isChecked() and bool(text) and _is_portrait_image(Path(text))
+        path = Path(text) if text else None
+        # `is_file()` zuerst: jeder Tastendruck im Pfadfeld ruft diese Methode,
+        # Pillow/pypdf sollen erst für eine vorhandene Datei laden.
+        portrait = (
+            self._radio_custom.isChecked()
+            and path is not None
+            and path.is_file()
+            and is_portrait_briefpapier(path)
+        )
         self._briefpapier_portrait_hint.setVisible(portrait)
 
     def _on_browse_engagements_dir(self) -> None:
