@@ -176,7 +176,7 @@ before = loaded()
 target = Path(OUT) / "audit.pdf"
 path = AuditPdfExportTask(
     engagement=engagement(), events=[], output_path=target,
-    briefpapier=None, include_statistics=False,
+    include_statistics=False,
 ).run(Progress(), CancellationToken())
 print(json.dumps({"before": before, "after": loaded(),
                   "ok": path == target and target.read_bytes().startswith(b"%PDF")}))

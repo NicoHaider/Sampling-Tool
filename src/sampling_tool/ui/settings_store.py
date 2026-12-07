@@ -28,6 +28,13 @@ DEFAULT_UNDO_DEPTH: Final[int] = 20
 # ältere wandern in den Papierkorb. Bereich wie im Einstellungsdialog.
 DEFAULT_OPEN_SNAPSHOTS_KEEP: Final[int] = 10
 OPEN_SNAPSHOTS_KEEP_RANGE: Final[tuple[int, int]] = (1, 100)
+# Sprint 101: Schlüssel der entfernten Option für einen eigenen PDF-Hintergrund.
+# Beim Laden ignoriert, beim Speichern gelöscht – alte Einstellungen mit einem
+# (auch ungültigen) Pfad laufen so ohne Fehler weiter.
+_LEGACY_BRIEFPAPIER_KEYS: Final[tuple[str, ...]] = (
+    "settings/default_include_briefpapier",
+    "settings/custom_briefpapier_path",
+)
 DEFAULT_LOG_LEVEL: Final[str] = "INFO"
 
 # Sprint 22 – Kennungen der einzeln schaltbaren Advanced-Sampling-Funktionen.
@@ -79,15 +86,13 @@ class AppSettings:
 
     # Reports
     reset_keeps_filter: bool
-    default_include_briefpapier: bool
     default_include_statistics: bool
-    custom_briefpapier_path: Path | None
     # Sprint 27: Audit-PDF-Export bietet den von/bis-Datumsfilter nur an, wenn
     # dieser Toggle aktiv ist. Default aus → der Export überspringt den
     # Datumsschritt und exportiert alle Events (bisheriges Verhalten).
     audit_export_offer_date_filter: bool
     # Sprint 33: app-weit gemerkte BDO-Gesellschaft + Standort für den
-    # AuditTrail-PDF-Adressblock (stabile Keys aus io/bdo_locations.py). Leer ⇒
+    # AuditTrail-PDF-Fußzeile (stabile Keys aus io/bdo_locations.py). Leer ⇒
     # „kein expliziter Wert", beim Export wird dann der jeweilige Default genutzt.
     bdo_company_key: str
     bdo_location_key: str
@@ -138,9 +143,7 @@ class AppSettings:
             default_auditor_name="",
             engagements_dir=ENGAGEMENTS_DIR,
             reset_keeps_filter=False,
-            default_include_briefpapier=True,
             default_include_statistics=True,
-            custom_briefpapier_path=None,
             audit_export_offer_date_filter=False,
             bdo_company_key="",
             bdo_location_key="",
@@ -230,11 +233,8 @@ def load_settings() -> AppSettings:
     s = _qsettings()
     base = AppSettings.defaults()
 
-    custom_str = _str(s.value("settings/custom_briefpapier_path", ""))
-    custom = Path(custom_str) if custom_str else None
-
-    # Sprint 27: Seed string-persistiert ("" = kein fester Seed, analog
-    # custom_briefpapier_path). Ungültige Werte fallen robust auf None zurück.
+    # Sprint 27: Seed string-persistiert ("" = kein fester Seed). Ungültige
+    # Werte fallen robust auf None zurück.
     seed_str = _str(s.value("settings/seed", ""))
     seed: int | None
     try:
@@ -270,13 +270,9 @@ def load_settings() -> AppSettings:
         default_auditor_name=_str(s.value("settings/default_auditor_name", "")),
         engagements_dir=Path(_str(s.value("settings/engagements_dir", str(default_dir)))),
         reset_keeps_filter=_bool(s.value("settings/reset_keeps_filter", base.reset_keeps_filter)),
-        default_include_briefpapier=_bool(
-            s.value("settings/default_include_briefpapier", base.default_include_briefpapier)
-        ),
         default_include_statistics=_bool(
             s.value("settings/default_include_statistics", base.default_include_statistics)
         ),
-        custom_briefpapier_path=custom,
         audit_export_offer_date_filter=_bool(
             s.value(
                 "settings/audit_export_offer_date_filter",
@@ -338,12 +334,9 @@ def save_settings(settings: AppSettings) -> None:
     s.setValue("settings/default_auditor_name", settings.default_auditor_name)
     s.setValue("settings/engagements_dir", str(settings.engagements_dir))
     s.setValue("settings/reset_keeps_filter", settings.reset_keeps_filter)
-    s.setValue("settings/default_include_briefpapier", settings.default_include_briefpapier)
     s.setValue("settings/default_include_statistics", settings.default_include_statistics)
-    s.setValue(
-        "settings/custom_briefpapier_path",
-        str(settings.custom_briefpapier_path) if settings.custom_briefpapier_path else "",
-    )
+    for key in _LEGACY_BRIEFPAPIER_KEYS:
+        s.remove(key)
     s.setValue(
         "settings/audit_export_offer_date_filter",
         settings.audit_export_offer_date_filter,

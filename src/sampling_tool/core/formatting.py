@@ -36,6 +36,7 @@ from sampling_tool.core.models import FilterCondition, FilterOperator, SamplingM
 
 # 19-Zeichen-Format: konsistent zwischen UI, PDF, Excel-Report, HTML-Report.
 _TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+_EVENT_DATE_FORMAT = "%d.%m.%Y"
 
 # Excel zeigt Zahlen mit höchstens 15 signifikanten Stellen (Sprint 85 / C).
 _MAX_SIGNIFICANT_DIGITS: Final = 15
@@ -84,7 +85,21 @@ def format_event_timestamp(ts: datetime) -> str:
     UTC interpretiert. Der Lokal-TZ-Wechsel passiert dann via
     `datetime.astimezone()` – konsistent mit Python-System-Locale.
     """
-    return ensure_utc(ts).astimezone().strftime(_TIMESTAMP_FORMAT)
+    return _to_local(ts).strftime(_TIMESTAMP_FORMAT)
+
+
+def format_event_date(ts: datetime) -> str:
+    """Datum eines Events als ``TT.MM.JJJJ`` (Sprint 101, Satz im PDF-Briefkopf).
+
+    Dieselbe Umrechnung in Ortszeit wie `format_event_timestamp` – ein Event
+    kurz vor Mitternacht UTC trägt also denselben Tag wie in der Zeitstempel-Spalte.
+    """
+    return _to_local(ts).strftime(_EVENT_DATE_FORMAT)
+
+
+def _to_local(ts: datetime) -> datetime:
+    """Naive Werte als UTC lesen, dann in die lokale Zeitzone umrechnen."""
+    return ensure_utc(ts).astimezone()
 
 
 def format_optional_timestamp(ts: datetime | None) -> str:

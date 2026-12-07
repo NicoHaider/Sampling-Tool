@@ -233,7 +233,7 @@ class ExportController:
 
         Öffnet den `ExportAuditPdfDialog`, filtert die Events nach gewähltem
         Zeitraum und Aktionstypen und rendert das PDF mit den gewünschten
-        Optionen (Briefpapier-Layer, Statistik-Block).
+        Optionen (Statistik-Block, BDO-Gesellschaft/Standort für die Fußzeile).
         """
         if not self.session.has_engagement():
             return
@@ -246,15 +246,12 @@ class ExportController:
             s.engagement.id, limit=AUDIT_EVENT_DISPLAY_LIMIT
         )
         available_types = sorted({e.event_type for e in events})
-        briefpapier = s.resolve_briefpapier()
 
         dialog = self._factories.audit_pdf(
             s.window,
             s.engagement,
             available_types,
-            briefpapier is not None,
             s.ensure_export_dir(),
-            s.settings.default_include_briefpapier,
             s.settings.default_include_statistics,
             s.settings.audit_export_offer_date_filter,
             s.settings.bdo_company_key,
@@ -286,7 +283,6 @@ class ExportController:
             engagement=s.engagement,
             events=filtered,
             output_path=target.path,
-            briefpapier=briefpapier if result.use_briefpapier else None,
             include_statistics=result.include_statistics,
             company=company_by_key(result.company_key),
             location=location_by_key(result.location_key),

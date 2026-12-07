@@ -28,11 +28,6 @@ from sampling_tool.core.models import (
     SampleResult,
 )
 from sampling_tool.core.undo import UndoManager
-from sampling_tool.io.briefpapier import (
-    BriefpapierConfig,
-    get_default_briefpapier,
-    validate_briefpapier,
-)
 from sampling_tool.logging_setup import resolve_log_level
 from sampling_tool.persistence.database import Database
 from sampling_tool.persistence.repositories import (
@@ -346,32 +341,7 @@ class WorkspaceSession:
         assert self.engagement.id is not None
         return AuditRepo(self.db.connect()).sampling_details_by_sample(self.engagement.id)
 
-    # ---- Briefpapier + Export-Pfade -------------------------------------
-
-    def resolve_briefpapier(self) -> BriefpapierConfig | None:
-        """Liefert das aktive Briefpapier: User-Setting > Default-Resolution.
-
-        Setting-Override (`custom_briefpapier_path`) hat Vorrang. Ist der
-        Pfad ungültig – fehlt, falsches Format, zu groß oder nicht parsebar
-        (Sprint 47 / N-010) – fällt der Controller sichtbar (WARN-Log) auf
-        das Default-System (`get_default_briefpapier`) zurück.
-        """
-        custom = self.settings.custom_briefpapier_path
-        if custom is not None:
-            try:
-                validate_briefpapier(custom)
-            except Exception:
-                logger.warning(
-                    "Custom-Briefpapier '%s' ungültig, falle auf Default zurück",
-                    custom.name,
-                    exc_info=True,
-                )
-            else:
-                # `validate_briefpapier` hat Existenz/Format/Größe/Parsebarkeit
-                # bereits geprüft – kein zweiter fehleranfälliger Aufruf hier
-                # nötig (der würde außerhalb des try/except liegen).
-                return BriefpapierConfig(background_image=custom)
-        return get_default_briefpapier()
+    # ---- Export-Pfade ---------------------------------------------------
 
     def default_export_dir(self) -> Path:
         """Default-Ordner für Exporte: <engagement-folder>/exports.

@@ -1,7 +1,7 @@
 """Export-Dialog für den AuditTrail-PDF-Report.
 
-Konfiguriert Inhalts-Filter (Zeitraum, Aktionstypen), Optionen
-(Briefpapier-Layer, Statistik-Seite) und das Ziel-File. Das Ergebnis
+Konfiguriert Inhalts-Filter (Zeitraum, Aktionstypen), BDO-Gesellschaft und
+Standort für die Fußzeile, die Statistik-Seite und das Ziel-File. Das Ergebnis
 wandert als `ExportAuditPdfDialogResult` an den `MainController`, der
 daraus die `AuditTrailPDF.render(...)`-Argumente baut.
 
@@ -51,6 +51,7 @@ from sampling_tool.ui._dialog_sizing import (
     clamp_dialog_width_to_screen,
     content_min_width,
 )
+from sampling_tool.ui.dialogs._bdo_choice import add_no_choice_item
 from sampling_tool.ui.dialogs._export_base import (
     HINT_NO_EVENT_TYPES,
     ExportTargetWidget,
@@ -85,7 +86,6 @@ class ExportAuditPdfDialogResult:
     date_from: date | None
     date_to: date | None
     event_types: set[str]
-    use_briefpapier: bool
     include_statistics: bool
     # Sprint 33 – gewählte BDO-Gesellschaft + Standort (stabile Keys).
     # Defaults bewahren bestehende Konstruktions-Call-Sites (Tests) backward-compatible.
@@ -100,10 +100,8 @@ class ExportAuditPdfDialog(QDialog):
         self,
         engagement: Engagement,
         event_types_available: list[str],
-        briefpapier_available: bool,
         parent: QWidget | None = None,
         default_output_dir: Path | None = None,
-        default_use_briefpapier: bool | None = None,
         default_include_statistics: bool = True,
         offer_date_filter: bool = False,
         default_company_key: str | None = None,
@@ -129,18 +127,13 @@ class ExportAuditPdfDialog(QDialog):
         # Events). Ist er aus, existieren die QDateEdit-Felder gar nicht und
         # das Ergebnis trägt date_from/date_to = None.
         self._offer_date_filter = offer_date_filter
-        # Wenn das Setting nichts vorgibt, bleibt das alte Verhalten:
-        # Briefpapier an, falls es überhaupt verfügbar ist.
-        self._default_use_briefpapier = (
-            briefpapier_available if default_use_briefpapier is None else default_use_briefpapier
-        )
         self._default_include_statistics = default_include_statistics
 
         body_widget = QWidget()
         self._body_widget = body_widget
         body = QHBoxLayout(body_widget)
         body.setSpacing(20)
-        body.addLayout(self._build_left(event_types_available, briefpapier_available), stretch=2)
+        body.addLayout(self._build_left(event_types_available), stretch=2)
         body.addLayout(self._build_right(engagement, default_output_dir), stretch=3)
 
         # Sprint 67 / Teil A: Inhalt scrollt als Ganzes auf kleinen Screens –
@@ -187,9 +180,7 @@ class ExportAuditPdfDialog(QDialog):
 
     # ---- Layout-Bausteine ----------------------------------------------
 
-    def _build_left(
-        self, event_types_available: list[str], briefpapier_available: bool
-    ) -> QVBoxLayout:
+    def _build_left(self, event_types_available: list[str]) -> QVBoxLayout:
         left = QVBoxLayout()
         left.setSpacing(10)
 
@@ -262,14 +253,8 @@ class ExportAuditPdfDialog(QDialog):
         # Optionen.
         gb_options = QGroupBox("Optionen")
         opt_layout = QVBoxLayout(gb_options)
-        self._cb_briefpapier = QCheckBox("Briefpapier verwenden")
-        self._cb_briefpapier.setChecked(briefpapier_available and self._default_use_briefpapier)
-        if not briefpapier_available:
-            self._cb_briefpapier.setEnabled(False)
-            self._cb_briefpapier.setToolTip("Briefpapier nicht konfiguriert")
         self._cb_statistics = QCheckBox("Statistik-Seite anhängen")
         self._cb_statistics.setChecked(self._default_include_statistics)
-        opt_layout.addWidget(self._cb_briefpapier)
         opt_layout.addWidget(self._cb_statistics)
         left.addWidget(gb_options)
 
@@ -287,12 +272,14 @@ class ExportAuditPdfDialog(QDialog):
         self._company_combo = QComboBox()
         for company in companies():
             self._company_combo.addItem(company.name, company.key)
+        add_no_choice_item(self._company_combo)
 
         self._location_combo = QComboBox()
         for location in locations():
             self._location_combo.addItem(
                 f"{location.display_name} ({location.bundesland})", location.key
             )
+        add_no_choice_item(self._location_combo)
 
         self._preselect_combo(self._company_combo, self._default_company_key, default_company().key)
         self._preselect_combo(
@@ -366,7 +353,6 @@ class ExportAuditPdfDialog(QDialog):
             date_from=date_from,
             date_to=date_to,
             event_types=self._selected_types(),
-            use_briefpapier=self._cb_briefpapier.isChecked(),
             include_statistics=self._cb_statistics.isChecked(),
             company_key=self._company_combo.currentData() or "",
             location_key=self._location_combo.currentData() or "",

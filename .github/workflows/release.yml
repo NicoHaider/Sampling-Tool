@@ -226,7 +226,7 @@ jobs:
 
           # --- Selbsttest auf dem Entpackten (Sprint 95) ------------------
           # Der 10-s-Lauf unten belegt nur den Start. Ein Modul, das erst bei
-          # Bedarf importiert wird (Pillow beim Briefpapier, pypdf, …), fällt
+          # Bedarf importiert wird (Pillow für das BDO-Logo, reportlab, …), fällt
           # dort nie auf – der Selbsttest benutzt jede Komponente einmal.
           SELF_CHECK_JSON="$PWD/_self_check.json"
           rm -f "$SELF_CHECK_JSON"
@@ -351,7 +351,7 @@ jobs:
 
           # --- Selbsttest auf dem Entpackten (Sprint 95) ---
           # Der 10-s-Lauf unten belegt nur den Start. Ein Modul, das erst bei
-          # Bedarf importiert wird (Pillow beim Briefpapier, pypdf, ...), faellt
+          # Bedarf importiert wird (Pillow fuer das BDO-Logo, reportlab, ...), faellt
           # dort nie auf. Bericht als Datei, weil die .exe `console=False` hat.
           # Ein fehlender Exit-Code ($null) zaehlt als rot.
           $selfCheckJson = Join-Path (Get-Location) "_self_check.json"

@@ -2,7 +2,7 @@
 
 Im Dev-Modus liegen Resources entweder im Paket (z. B. `ui/styles/`,
 `persistence/migrations/`) oder im Projekt-Root unter `resources/`
-(`briefpapier/`, `templates/`, `icons/`).
+(`branding/`, `templates/`, `icons/`).
 
 Im PyInstaller-Bundle werden alle Files unter `sys._MEIPASS` extrahiert –
 unter `sampling_tool/...` für Paket-interne und unter `resources/...`
@@ -41,7 +41,7 @@ def shared_resource(relative: str) -> Path:
     """Findet eine Resource im `resources/`-Ordner des Projekts/Bundles.
 
     Beispiele:
-        - `"briefpapier/bdo_placeholder.pdf"`
+        - `"branding/bdo_logo.png"`
         - `"templates/audit_report.html"`
         - `"icons/app.icns"`
     """

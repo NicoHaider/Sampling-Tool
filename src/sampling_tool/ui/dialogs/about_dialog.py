@@ -37,8 +37,7 @@ CHANGELOG: tuple[tuple[str, tuple[str, ...]], ...] = (
         "v0.7.0",
         (
             "Settings-Dialog (Allgemein / Reports / Erweitert) mit QSettings-Persistenz",
-            "Platzhalter-Briefpapier (PDF) wird mit dem Paket ausgeliefert",
-            "Briefpapier-Resolution: Setting → User-Override → Paket-Default",
+            "Fester BDO-Briefkopf im AuditTrail-PDF (Logo, Bearbeiter, Kunde, Prüfungstyp)",
             "Mail-App-Fallback im Bug-Report-Dialog (Clipboard, wenn keine Mail-App)",
             "Windows-Kompatibilität: Snapshots read-only nach Erstellung",
             "GitHub Actions CI auf Ubuntu + Windows mit Python 3.13",
@@ -61,7 +60,6 @@ CHANGELOG: tuple[tuple[str, tuple[str, ...]], ...] = (
             "AuditTrail-View im UI mit Filter (Aktion / User / Zeitraum)",
             "Multi-Sheet Excel-Report (Übersicht, AuditTrail, Samples, Statistiken)",
             "Selbstständiger HTML-Report mit Base64-Charts für E-Mail-Versand",
-            "Briefpapier-Template-System (Default + Resource-Fallback)",
             "Splitter-Layout: Tabelle oben, AuditTrail/Dashboard unten in Tabs",
             "Empty-States in Tabelle, AuditTrail, Dashboard und Sidebar",
         ),

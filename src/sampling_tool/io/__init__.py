@@ -10,7 +10,7 @@ Public API:
 
 Die Namen werden erst beim ersten Zugriff aufgelöst (PEP 562). Ein Import
 irgendeines Untermoduls führt dieses `__init__` aus – mit festen Importen
-hätte schon `sampling_tool.io.briefpapier` openpyxl, reportlab und pypdf
+hätte schon `sampling_tool.io.bdo_locations` openpyxl und reportlab
 geladen, also jeder App-Start (Sprint 99).
 """
 

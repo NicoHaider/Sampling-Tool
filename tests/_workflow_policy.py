@@ -619,7 +619,7 @@ def check_self_check_runs_before_gui_smoke(workflow: Workflow, *, name: str) -> 
     """Sprint 95: jeder Round-Trip-Smoke startet zuerst den Selbsttest des Entpackten.
 
     Der 10-s-Lauf belegt nur, dass der Prozess startet. Ein Modul, das erst bei
-    Bedarf importiert wird (Pillow bei der Briefpapier-Prüfung, pypdf, …), fällt
+    Bedarf importiert wird (Pillow für das BDO-Logo, reportlab, …), fällt
     dort nie auf – im Paket fehlte es, und keiner merkte es.
 
     Geprüft je Smoke-Step (dieselbe Erkennung wie

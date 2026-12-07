@@ -31,16 +31,16 @@ class TestPackageResourceInDev:
 
 
 class TestSharedResourceInDev:
-    def test_briefpapier_exists(self) -> None:
-        path = shared_resource("briefpapier/bdo_placeholder.pdf")
-        assert path.exists(), f"Briefpapier sollte in Dev existieren: {path}"
+    def test_bdo_logo_exists(self) -> None:
+        path = shared_resource("branding/bdo_logo.png")
+        assert path.exists(), f"BDO-Logo sollte in Dev existieren: {path}"
 
     def test_template_exists(self) -> None:
         path = shared_resource("templates/audit_report.html")
         assert path.exists(), f"HTML-Template sollte in Dev existieren: {path}"
 
     def test_returns_path_in_project_resources(self) -> None:
-        path = shared_resource("briefpapier/bdo_placeholder.pdf")
+        path = shared_resource("branding/bdo_logo.png")
         assert path.parent.parent.name == "resources"
 
 
@@ -64,14 +64,14 @@ class TestFrozenResolution:
             patch.object(sys, "frozen", True, create=True),
             patch.object(sys, "_MEIPASS", str(tmp_path), create=True),
         ):
-            bp_dir = tmp_path / "resources" / "briefpapier"
-            bp_dir.mkdir(parents=True)
-            expected = bp_dir / "bdo_placeholder.pdf"
-            expected.write_bytes(b"%PDF-1.4 stub")
+            branding_dir = tmp_path / "resources" / "branding"
+            branding_dir.mkdir(parents=True)
+            expected = branding_dir / "bdo_logo.png"
+            expected.write_bytes(b"\x89PNG stub")
 
-            result = shared_resource("briefpapier/bdo_placeholder.pdf")
+            result = shared_resource("branding/bdo_logo.png")
             assert result == expected
-            assert result.read_bytes().startswith(b"%PDF")
+            assert result.read_bytes().startswith(b"\x89PNG")
 
     def test_is_frozen_true_only_when_both_attrs_set(self, tmp_path: Path) -> None:
         with patch.object(sys, "frozen", True, create=True):

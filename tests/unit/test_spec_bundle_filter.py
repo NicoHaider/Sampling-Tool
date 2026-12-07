@@ -71,7 +71,7 @@ KEPT = (
     "python3.13/lib-dynload/_md5.cpython-313-darwin.so",
     "python313.dll",
     "sampling_tool/ui/styles/bdo_light.qss",
-    "resources/briefpapier/bdo_placeholder.pdf",
+    "resources/branding/bdo_logo.png",
 )
 
 DROPPED = (

@@ -206,7 +206,7 @@ fest. Details und Grenzen des Modells: [ADR 0002](docs/adr/0002-anwendungsseitig
 |---|---|
 | Sample-Excel | Die ausgewählten Zeilen in frei wählbaren Spalten plus Metadatenblatt mit Ziehungsdaten. Das Schreiben erfolgt zunächst in eine temporäre Datei und wird erst danach atomar an den Zielpfad verschoben. |
 | Excel-Projektreport | Vier Arbeitsblätter: Projektübersicht, AuditTrail, alle Stichproben und Statistiken mit Diagramm. |
-| AuditTrail-PDF | Chronologischer Ereignisnachweis im A4-Querformat; nach Zeitraum und Ereignistyp eingrenzbar, optional mit Statistikseite und Briefpapier. Gesellschaft und Standort sind unabhängig auswählbar. |
+| AuditTrail-PDF | Chronologischer Ereignisnachweis im A4-Querformat mit festem BDO-Briefkopf (Logo, Bearbeiter, Kunde, Prüfungstyp); nach Zeitraum und Ereignistyp eingrenzbar, optional mit Statistikseite. Gesellschaft und Standort sind unabhängig auswählbar und stehen in der Fußzeile. |
 | HTML-Report | Eigenständige Datei mit Projektkennzahlen sowie optionalen Diagrammen, AuditTrail und Stichprobenübersicht. Diagramme werden eingebettet, sodass keine zusätzlichen Dateien nötig sind. |
 
 Alle Excel-Exporte behandeln Inhalte aus Daten und Metadaten sicher als Text,
@@ -242,7 +242,7 @@ Aktion über einen Dialog, einen Worker oder einen Export ausgelöst wird.
 | `core/` | Fachmodelle, Filtervergleich, Zufallsalgorithmus, Stichprobenverfahren, Vorlagen und Undo-Modelle. Kein Qt, keine SQL, keine I/O. |
 | `persistence/` | SQLite-Verbindung, Schema-Migrationen, Repositories für Projekte, Daten, Samples, Audit-Ereignisse und Snapshots. |
 | `audit/` | Baut für Benutzeraktionen strukturierte Audit-Ereignisse statt untypisierter Freitexteinträge. |
-| `io/` | Liest Excel/CSV ein und erzeugt Excel-, PDF- und HTML-Ausgaben einschließlich Diagrammen und Briefpapier. |
+| `io/` | Liest Excel/CSV ein und erzeugt Excel-, PDF- und HTML-Ausgaben einschließlich Diagrammen und BDO-Briefkopf. |
 | `ui/` | PyQt6-Fenster, Dialoge und Widgets; Controller koordinieren den Ablauf, Worker führen längere Aufgaben im Hintergrund aus. |
 
 Für die wichtigsten Aktionen folgt der Code einem wiederkehrenden Muster: Ein

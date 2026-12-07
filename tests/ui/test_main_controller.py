@@ -2121,7 +2121,6 @@ class TestSamplingFlow:
             date_from=None,
             date_to=None,
             event_types=set(),
-            use_briefpapier=False,
             include_statistics=True,
         )
         factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
@@ -2138,6 +2137,99 @@ class TestSamplingFlow:
             assert target.stat().st_size > 0
         finally:
             controller.engagement.handle_close_engagement()
+
+    def test_export_audit_pdf_bdo_briefkopf_und_fusszeile(
+        self,
+        window: MainWindow,
+        recent_store: RecentEngagementsStore,
+        populated_db: Path,
+        tmp_path: Path,
+    ) -> None:
+        """Sprint 101: vom Controller bis zur Datei – Kopf auf Seite 1, gewählte
+        Gesellschaft und Standort in der Fußzeile jeder Seite."""
+        from pypdf import PdfReader
+
+        from sampling_tool.io.bdo_locations import company_by_key, location_by_key
+        from sampling_tool.io.pdf_letterhead import format_footer_address
+        from sampling_tool.ui.dialogs.export_audit_pdf_dialog import (
+            ExportAuditPdfDialogResult,
+        )
+
+        target = tmp_path / "trail_briefkopf.pdf"
+        result = ExportAuditPdfDialogResult(
+            output_path=target,
+            date_from=None,
+            date_to=None,
+            event_types=set(),
+            include_statistics=True,
+            company_key="consulting_gmbh",
+            location_key="linz",
+        )
+        factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
+        controller = MainController(
+            window,
+            recent_store=recent_store,
+            audit_pdf_dialog_factory=factory,  # type: ignore[arg-type]
+        )
+        try:
+            controller.engagement.handle_open_engagement(populated_db)
+            engagement = controller.session.engagement
+            assert engagement is not None
+            with patch("sampling_tool.ui.controllers.export_controller.QMessageBox.information"):
+                controller.export.handle_export_audit_pdf()
+        finally:
+            controller.engagement.handle_close_engagement()
+        pages = [page.extract_text() for page in PdfReader(str(target)).pages]
+        address = format_footer_address(company_by_key("consulting_gmbh"), location_by_key("linz"))
+        assert address is not None
+        assert "Bearbeiter" in pages[0]
+        assert engagement.client_name in pages[0]
+        for text in pages:
+            assert address in text
+        assert [len(page.images) for page in PdfReader(str(target)).pages] == [1] * len(pages)
+
+    def test_export_audit_pdf_ohne_logo_meldet_fehler_ohne_datei(
+        self,
+        window: MainWindow,
+        recent_store: RecentEngagementsStore,
+        populated_db: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Sprint 101: fehlt das Logo im Paket, sieht der Anwender die deutsche
+        Meldung, und am Ziel liegt keine Datei."""
+        from sampling_tool import config
+        from sampling_tool.io.pdf_letterhead import LOGO_MISSING_MESSAGE
+        from sampling_tool.ui.dialogs.export_audit_pdf_dialog import (
+            ExportAuditPdfDialogResult,
+        )
+
+        monkeypatch.setattr(config, "BDO_LOGO", tmp_path / "fehlt.png")
+        target = tmp_path / "out" / "trail.pdf"
+        result = ExportAuditPdfDialogResult(
+            output_path=target,
+            date_from=None,
+            date_to=None,
+            event_types=set(),
+            include_statistics=True,
+        )
+        factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
+        controller = MainController(
+            window,
+            recent_store=recent_store,
+            audit_pdf_dialog_factory=factory,  # type: ignore[arg-type]
+        )
+        messages: list[str] = []
+        try:
+            controller.engagement.handle_open_engagement(populated_db)
+            monkeypatch.setattr(controller.session, "error", messages.append)
+            controller.export.handle_export_audit_pdf()
+        finally:
+            controller.engagement.handle_close_engagement()
+        assert len(messages) == 1
+        assert LOGO_MISSING_MESSAGE in messages[0]
+        assert not target.exists()
+        assert not target.parent.exists() or list(target.parent.iterdir()) == []
 
     def test_undo_redo_state_after_open_engagement(
         self,
@@ -3079,7 +3171,6 @@ class TestUnifiedExportDialogs:
             date_from=None,
             date_to=None,
             event_types={"sampling"},
-            use_briefpapier=False,
             include_statistics=True,
         )
         factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
@@ -3240,35 +3331,34 @@ class TestSettingsIntegration:
 
         settings = replace(
             AppSettings.defaults(),
-            default_include_briefpapier=False,
             default_include_statistics=False,
+            bdo_company_key="gmbh",
+            bdo_location_key="graz",
         )
 
         def factory(  # type: ignore[no-untyped-def]
             parent,
             engagement,
             available,
-            bp_available,
             default_dir,
-            default_use_briefpapier,
             default_include_statistics,
             offer_date_filter,
             default_company_key,
             default_location_key,
         ):
-            captured["default_use_briefpapier"] = default_use_briefpapier
             captured["default_include_statistics"] = default_include_statistics
             captured["offer_date_filter"] = offer_date_filter
+            captured["keys"] = (default_company_key, default_location_key)
 
             dialog = ExportAuditPdfDialog(
                 engagement=engagement,
                 event_types_available=available,
-                briefpapier_available=bp_available,
                 parent=parent,
                 default_output_dir=default_dir,
-                default_use_briefpapier=default_use_briefpapier,
                 default_include_statistics=default_include_statistics,
                 offer_date_filter=offer_date_filter,
+                default_company_key=default_company_key,
+                default_location_key=default_location_key,
             )
 
             def reject() -> int:
@@ -3286,8 +3376,8 @@ class TestSettingsIntegration:
         try:
             controller.engagement.handle_open_engagement(populated_db)
             controller.export.handle_export_audit_pdf()
-            assert captured["default_use_briefpapier"] is False
             assert captured["default_include_statistics"] is False
+            assert captured["keys"] == ("gmbh", "graz")
         finally:
             controller.engagement.handle_close_engagement()
 
@@ -3334,7 +3424,6 @@ class TestSettingsIntegration:
             date_from=None,
             date_to=None,
             event_types=set(),
-            use_briefpapier=False,
             include_statistics=True,
             company_key="consulting_gmbh",
             location_key="linz",
@@ -3373,6 +3462,61 @@ class TestSettingsIntegration:
         finally:
             controller.engagement.handle_close_engagement()
 
+    def test_audit_pdf_keine_angabe_ergibt_keine_adresse(
+        self,
+        window: MainWindow,
+        recent_store: RecentEngagementsStore,
+        populated_db: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Sprint 101: „Keine Angabe" → der Task bekommt weder Gesellschaft noch
+        Standort, die Wahl wird trotzdem gemerkt."""
+        from pathlib import Path as _Path
+
+        from sampling_tool.ui.dialogs._bdo_choice import NO_BDO_KEY
+        from sampling_tool.ui.dialogs.export_audit_pdf_dialog import (
+            ExportAuditPdfDialogResult,
+        )
+        from sampling_tool.ui.workers.tasks import AuditPdfExportTask
+
+        result = ExportAuditPdfDialogResult(
+            output_path=tmp_path / "trail.pdf",
+            date_from=None,
+            date_to=None,
+            event_types=set(),
+            include_statistics=True,
+            company_key=NO_BDO_KEY,
+            location_key=NO_BDO_KEY,
+        )
+        captured: dict[str, AuditPdfExportTask] = {}
+
+        def fake_run_task(self: object, task: AuditPdfExportTask) -> _Path:
+            captured["task"] = task
+            return task.output_path
+
+        monkeypatch.setattr(
+            "sampling_tool.ui.controllers.export_controller.TaskProgressDialog.run_task",
+            fake_run_task,
+        )
+        factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
+        controller = MainController(
+            window,
+            recent_store=recent_store,
+            audit_pdf_dialog_factory=factory,  # type: ignore[arg-type]
+        )
+        try:
+            controller.engagement.handle_open_engagement(populated_db)
+            with patch("sampling_tool.ui.controllers.export_controller.QMessageBox.information"):
+                controller.export.handle_export_audit_pdf()
+            task = captured["task"]
+            assert task.company is None
+            assert task.location is None
+            assert controller.session.settings.bdo_company_key == NO_BDO_KEY
+            assert controller.session.settings.bdo_location_key == NO_BDO_KEY
+        finally:
+            controller.engagement.handle_close_engagement()
+
     def test_reset_keeps_filter_when_setting_enabled(
         self,
         window: MainWindow,
@@ -3405,117 +3549,6 @@ class TestSettingsIntegration:
             assert controller.session.filter_active_sample_id is not None
         finally:
             controller.engagement.handle_close_engagement()
-
-    def test_resolve_briefpapier_uses_setting_override(
-        self,
-        window: MainWindow,
-        recent_store: RecentEngagementsStore,
-        tmp_path: Path,
-    ) -> None:
-        from dataclasses import replace
-
-        from reportlab.lib.pagesizes import A4
-        from reportlab.pdfgen.canvas import Canvas
-
-        from sampling_tool.ui.settings_store import AppSettings
-
-        # Sprint 47 / N-010: echtes, einseitiges PDF statt eines bloßen
-        # Header-Fragments – `resolve_briefpapier` validiert jetzt auch die
-        # Parsebarkeit, ein Fragment würde also fälschlich auf das Default
-        # zurückfallen und dieser Test würde die Override-Auswahl nicht mehr
-        # prüfen.
-        custom_pdf = tmp_path / "my_letter.pdf"
-        canvas = Canvas(str(custom_pdf), pagesize=A4)
-        canvas.drawString(100, 700, "Briefpapier")
-        canvas.save()
-
-        settings = replace(AppSettings.defaults(), custom_briefpapier_path=custom_pdf)
-        controller = MainController(window, recent_store=recent_store, settings=settings)
-        cfg = controller.session.resolve_briefpapier()
-        assert cfg is not None
-        assert cfg.background_image == custom_pdf
-
-    def test_resolve_briefpapier_falls_back_on_parse_error(
-        self,
-        window: MainWindow,
-        recent_store: RecentEngagementsStore,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """Sprint 47 / N-010: ein defektes Custom-Briefpapier lässt
-        `resolve_briefpapier` sichtbar auf das Default zurückfallen, statt
-        eine unlesbare Config zurückzugeben, die später beim Export crasht."""
-        from dataclasses import replace
-
-        from sampling_tool.ui.settings_store import AppSettings
-
-        corrupt_pdf = tmp_path / "corrupt.pdf"
-        corrupt_pdf.write_bytes(b"%PDF-1.4\nnot a real xref table, just garbage\n")
-
-        settings = replace(AppSettings.defaults(), custom_briefpapier_path=corrupt_pdf)
-        controller = MainController(window, recent_store=recent_store, settings=settings)
-        with caplog.at_level("WARNING", logger="sampling_tool.ui.controllers.workspace_session"):
-            cfg = controller.session.resolve_briefpapier()
-
-        assert cfg is None or cfg.background_image != corrupt_pdf
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert any("ungültig" in r.message.lower() for r in warnings), (
-            f"Erwartete WARNING zum ungültigen Custom-Briefpapier, gefangen: "
-            f"{[r.message for r in warnings]}"
-        )
-
-    def test_resolve_briefpapier_falls_back_and_warns_when_custom_path_missing(
-        self,
-        window: MainWindow,
-        recent_store: RecentEngagementsStore,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """Sprint 47 / N-010: ein GELÖSCHTER Custom-Briefpapier-Pfad fällt
-        genauso sichtbar (WARN-Log) auf das Default zurück wie ein
-        korruptes Briefpapier – nicht nur still, wie es der Fall wäre, wenn
-        das `custom.exists()`-Kurzschluss-Gate den try/except umgeht."""
-        from dataclasses import replace
-
-        from sampling_tool.ui.settings_store import AppSettings
-
-        missing_pdf = tmp_path / "gone.pdf"  # existiert nie
-
-        settings = replace(AppSettings.defaults(), custom_briefpapier_path=missing_pdf)
-        controller = MainController(window, recent_store=recent_store, settings=settings)
-        with caplog.at_level("WARNING", logger="sampling_tool.ui.controllers.workspace_session"):
-            cfg = controller.session.resolve_briefpapier()
-
-        assert cfg is None or cfg.background_image != missing_pdf
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert any("ungültig" in r.message.lower() for r in warnings), (
-            f"Erwartete WARNING zum fehlenden Custom-Briefpapier, gefangen: "
-            f"{[r.message for r in warnings]}"
-        )
-
-    def test_geschuetztes_briefpapier_beim_export_faellt_zurueck_ohne_absturz(
-        self,
-        window: MainWindow,
-        recent_store: RecentEngagementsStore,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """Sprint 100 / C: ein schon gespeichertes, passwortgeschütztes Briefpapier
-        bricht den AuditTrail-Export nicht – der Export nimmt wie bei jedem
-        ungültigen Briefpapier das Default (Sprint 47), das Log nennt den Grund."""
-        from dataclasses import replace
-
-        from tests._briefpapier_files import encrypted_pdf
-
-        pdf = encrypted_pdf(tmp_path / "geschuetzt.pdf", user_password="geheim")
-        settings = replace(AppSettings.defaults(), custom_briefpapier_path=pdf)
-        controller = MainController(window, recent_store=recent_store, settings=settings)
-        with caplog.at_level("WARNING", logger="sampling_tool.ui.controllers.workspace_session"):
-            cfg = controller.session.resolve_briefpapier()
-
-        assert cfg is None or cfg.background_image != pdf
-        logged = "\n".join(caplog.text.splitlines())
-        assert "passwortgeschützt" in logged, logged
 
 
 class TestEngagementStateRestore:
@@ -7660,7 +7693,8 @@ def test_maincontroller_facade_removed(controller: MainController) -> None:
     assert callable(controller.engagement.handle_close_engagement)
     assert controller.session.engagement is None
     assert callable(controller.session.refresh_audit_trail)
-    assert callable(controller.session.resolve_briefpapier)
+    # Sprint 101: die Auflösung eines eigenen Briefpapiers gibt es nicht mehr.
+    assert not hasattr(controller.session, "resolve_briefpapier")
 
 
 # ---------------------------------------------------------------------------

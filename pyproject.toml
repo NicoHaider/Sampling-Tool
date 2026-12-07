@@ -48,20 +48,11 @@ dependencies = [
     "numpy>=2.0,<3",
     "matplotlib>=3.8",
     "reportlab>=4.2",
-    # Sprint 53 / N-011: die vorherige PDF-Library (letztes Release 0.4/2017,
-    # unmaintained) ist raus. pypdf übernimmt sowohl den Briefpapier-Probeparse
-    # (briefpapier.validate_briefpapier) als auch das PDF-Briefpapier-
-    # Post-Merge (pdf_report._merge_briefpapier_pdf) – beides parst
-    # user-beschafftes, untrusted PDF-Material, deshalb hart auf die
-    # GHSA-jm82-fx9c-mx94-Fix-Version gepinnt.
-    "pypdf>=6.15.0",
-    # Sprint 47 / N-010: `briefpapier.validate_briefpapier` decodiert
-    # Bild-Briefpapiere direkt zur Fail-Fast-Prüfung – bisher nur transitiv
-    # über matplotlib/reportlab vorhanden, jetzt ein echter Laufzeit-Import.
-    # Sprint 53: Floor auf die aktuelle Security-Fix-Version gehoben
-    # (mehrere CVEs zwischen 10.0 und 12.3, u. a. CVE-2026-42309/-25990/
-    # -40192/-42311/-54060/-55380) – gleiches Bedrohungsmodell wie N-011:
-    # Pillow decodiert ebenfalls user-beschafftes, untrusted Bildmaterial.
+    # Pillow: reportlab liest damit das BDO-Logo (PNG mit Transparenz) für den
+    # Briefkopf des AuditTrail-PDFs (Sprint 101), matplotlib und openpyxl nutzen
+    # es für Charts und das Excel-Bild. Sprint 53: Floor auf die
+    # Security-Fix-Version (mehrere CVEs zwischen 10.0 und 12.3, u. a.
+    # CVE-2026-42309/-25990/-40192/-42311/-54060/-55380).
     "pillow>=12.3",
     # Sprint 53 / N-014: 3.1.0–3.1.5 schließen mehrere CVEs ein
     # (u. a. Sandbox-Escape) – Floor auf die Fix-Version gehoben.
@@ -87,6 +78,10 @@ dev = [
     # tests` läuft strict, ein untypisierter `yaml`-Import bricht den Lauf.
     "pyyaml>=6.0",
     "types-PyYAML>=6.0",
+    # Sprint 101: die App parst keine PDFs mehr (eigenes Briefpapier entfällt);
+    # die Tests lesen damit Text, Positionen und Bilder der erzeugten PDFs.
+    # Floor wie bisher auf der GHSA-jm82-fx9c-mx94-Fix-Version.
+    "pypdf>=6.15.0",
 ]
 build = [
     "pyinstaller>=6.10",

@@ -1,9 +1,9 @@
 """Selbsttest des ausgelieferten Pakets (`--self-check`, Sprint 95).
 
 Prüft funktional, dass die Komponenten im Paket liegen, die erst bei Bedarf
-importiert werden (Pillow, pypdf, reportlab, matplotlib, openpyxl, calamine,
-jinja2 samt den Export-Modulen, PyQt6), und dass der RNG-Vertrag im Paket dieselbe Ziehung liefert wie im
-Quellcode. Ein fehlendes Modul dieser Art fällt beim reinen Programmstart nicht
+importiert werden (Pillow, reportlab samt BDO-Logo, matplotlib, openpyxl,
+calamine, jinja2 samt den Export-Modulen, PyQt6), und dass der RNG-Vertrag im
+Paket dieselbe Ziehung liefert wie im Quellcode. Ein fehlendes Modul dieser Art fällt beim reinen Programmstart nicht
 auf – der Build- und der Release-Smoke führen deshalb diesen Selbsttest auf dem
 gebauten bzw. entpackten Programm aus.
 
@@ -15,15 +15,12 @@ dieses Modul nichts kostet.
 
 from __future__ import annotations
 
-import binascii
 import io
 import json
 import os
-import struct
 import sys
 import tempfile
 import time
-import zlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -76,24 +73,6 @@ class SelfCheckReport:
 # ---------------------------------------------------------------------------
 
 
-def _png_bytes(width: int, height: int) -> bytes:
-    """Minimales RGB-PNG ohne Pillow – der Briefpapier-Check soll an der
-    Validierung scheitern, wenn Pillow fehlt, nicht schon beim Erzeugen."""
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        crc = binascii.crc32(kind + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
-
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    raw = b"".join(b"\x00" + b"\xc8\x00\x00" * width for _ in range(height))
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
-    )
-
-
 def _check_pillow(_tmp: Path) -> str:
     import PIL
     from PIL import Image
@@ -109,53 +88,6 @@ def _check_pillow(_tmp: Path) -> str:
     return f"Pillow {PIL.__version__}: PNG und JPEG geschrieben und gelesen"
 
 
-def _check_briefpapier(tmp: Path) -> str:
-    from sampling_tool.config import DEFAULT_BRIEFPAPIER
-    from sampling_tool.io.briefpapier import validate_briefpapier
-
-    validate_briefpapier(DEFAULT_BRIEFPAPIER)
-    png = tmp / "briefpapier.png"
-    png.write_bytes(_png_bytes(4, 4))
-    validate_briefpapier(png)
-    return f"{DEFAULT_BRIEFPAPIER.name} und PNG validiert"
-
-
-def _check_briefpapier_format(tmp: Path) -> str:
-    """Hochformat-Hinweis der Einstellungen (Sprint 100): läuft über Pillow und
-    pypdf statt über Qt-Plugins – fehlt eines davon im Paket, fiele das sonst
-    nur als stumm fehlender Hinweis auf."""
-    from sampling_tool.config import DEFAULT_BRIEFPAPIER
-    from sampling_tool.io.briefpapier import is_portrait_briefpapier
-
-    portrait = tmp / "hochformat.png"
-    portrait.write_bytes(_png_bytes(4, 6))
-    landscape = tmp / "querformat.png"
-    landscape.write_bytes(_png_bytes(6, 4))
-    # Der mitgelieferte Platzhalter ist A4 hoch.
-    expected = {DEFAULT_BRIEFPAPIER: True, portrait: True, landscape: False}
-    wrong = [
-        f"{path.name} (erwartet {'hoch' if is_portrait else 'quer'})"
-        for path, is_portrait in expected.items()
-        if is_portrait_briefpapier(path) != is_portrait
-    ]
-    if wrong:
-        raise RuntimeError(
-            f"Format nicht erkannt: {', '.join(wrong)} – fehlt Pillow oder pypdf im Paket?"
-        )
-    return f"Hochformat erkannt ({DEFAULT_BRIEFPAPIER.name}, PNG), Querformat-PNG richtig"
-
-
-def _check_pypdf(_tmp: Path) -> str:
-    import pypdf
-
-    from sampling_tool.config import DEFAULT_BRIEFPAPIER
-
-    pages = len(pypdf.PdfReader(str(DEFAULT_BRIEFPAPIER)).pages)
-    if pages < 1:
-        raise RuntimeError(f"{DEFAULT_BRIEFPAPIER.name} hat keine Seiten")
-    return f"pypdf {pypdf.__version__}: {DEFAULT_BRIEFPAPIER.name} mit {pages} Seite(n)"
-
-
 def _check_reportlab(_tmp: Path) -> str:
     import reportlab
     from reportlab.lib.pagesizes import A4, landscape
@@ -168,6 +100,44 @@ def _check_reportlab(_tmp: Path) -> str:
     if not buffer.getvalue().startswith(b"%PDF"):
         raise RuntimeError("reportlab hat kein PDF erzeugt")
     return f"reportlab {reportlab.Version}: PDF mit {len(buffer.getvalue())} Byte"
+
+
+def _check_letterhead(tmp: Path) -> str:
+    """Fester BDO-Briefkopf (Sprint 101): das Logo liegt im Paket, und das
+    AuditTrail-PDF lässt sich damit rendern. Fehlt die Datei im Build, fiele das
+    sonst erst beim ersten PDF-Export des Anwenders auf."""
+    from datetime import UTC, datetime
+
+    from reportlab.lib.utils import ImageReader
+
+    from sampling_tool import config
+    from sampling_tool.config import EVENT_TYPE_SAMPLING
+    from sampling_tool.core.models import AuditEvent, Engagement
+    from sampling_tool.io.pdf_letterhead import LOGO_MISSING_MESSAGE, LetterheadError
+    from sampling_tool.io.pdf_report import AuditTrailPDF
+
+    logo = config.BDO_LOGO
+    if not logo.is_file():
+        raise RuntimeError(f"{LOGO_MISSING_MESSAGE} ({logo})")
+    engagement = Engagement(auditor_name="Selbsttest", client_name="Selbsttest GmbH", id=1)
+    event = AuditEvent(
+        event_type=EVENT_TYPE_SAMPLING,
+        engagement_id=1,
+        timestamp=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+        sample_size=RNG_SIZE,
+        seed=RNG_SEED,
+    )
+    try:
+        pdf = AuditTrailPDF().render(
+            engagement, [event], tmp / "briefkopf.pdf", include_statistics=False
+        )
+    except LetterheadError as exc:
+        cause = exc.__cause__
+        raise RuntimeError(f"{exc} ({logo}): {type(cause).__name__}: {cause}") from exc
+    if not pdf.read_bytes().startswith(b"%PDF"):
+        raise RuntimeError("AuditTrail-PDF mit Briefkopf ist kein PDF")
+    width, height = ImageReader(str(logo)).getSize()
+    return f"{logo.name} ({width} × {height} px) im AuditTrail-PDF gerendert"
 
 
 def _check_matplotlib(_tmp: Path) -> str:
@@ -263,9 +233,7 @@ def _check_reports(tmp: Path) -> str:
     sie nicht mehr, der Start-Smoke sähe ein fehlendes also nicht."""
     import jinja2
 
-    from sampling_tool.config import DEFAULT_BRIEFPAPIER
     from sampling_tool.core.models import Engagement
-    from sampling_tool.io.briefpapier import BriefpapierConfig
     from sampling_tool.io.exporter import ExcelExporter
     from sampling_tool.io.html_report import HtmlReportGenerator
     from sampling_tool.io.multi_report_exporter import MultiSheetReportExporter
@@ -278,9 +246,7 @@ def _check_reports(tmp: Path) -> str:
     xlsx = MultiSheetReportExporter().export(engagement, [], [], [], tmp / "bericht.xlsx")
     if not xlsx.read_bytes().startswith(b"PK"):
         raise RuntimeError("Excel-Bericht ist keine xlsx-Datei")
-    pdf = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=DEFAULT_BRIEFPAPIER)).render(
-        engagement, [], tmp / "audit.pdf"
-    )
+    pdf = AuditTrailPDF().render(engagement, [], tmp / "audit.pdf")
     if not pdf.read_bytes().startswith(b"%PDF"):
         raise RuntimeError("AuditTrail-PDF ist kein PDF")
     name = ExcelExporter.build_filename("selbsttest", "1")
@@ -311,10 +277,8 @@ def _check_pyqt(_tmp: Path) -> str:
 
 CHECKS: Final[tuple[tuple[str, Callable[[Path], str]], ...]] = (
     ("pillow", _check_pillow),
-    ("briefpapier", _check_briefpapier),
-    ("briefpapier_format", _check_briefpapier_format),
-    ("pypdf", _check_pypdf),
     ("reportlab", _check_reportlab),
+    ("letterhead", _check_letterhead),
     ("matplotlib", _check_matplotlib),
     ("xlsx", _check_xlsx_roundtrip),
     ("reports", _check_reports),

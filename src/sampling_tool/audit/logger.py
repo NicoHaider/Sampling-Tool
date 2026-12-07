@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from sampling_tool import __version__
-from sampling_tool.config import POPULATION_BASIS_SELECTION, SNAPSHOT_REASON_LABELS
+from sampling_tool.config import (
+    EVENT_TYPE_SAMPLING,
+    POPULATION_BASIS_SELECTION,
+    SNAPSHOT_REASON_LABELS,
+)
 from sampling_tool.core.models import AuditEvent, Dataset, SampleResult
 from sampling_tool.core.provenance import SamplingProvenance
 from sampling_tool.persistence.repositories import AuditRepo
@@ -57,7 +61,7 @@ class AuditLogger:
             sample, dataset_id=dataset_id, app_version=__version__
         )
         event = AuditEvent(
-            event_type="sampling",
+            event_type=EVENT_TYPE_SAMPLING,
             engagement_id=self.engagement_id,
             user_name=self.user_name,
             sample_id=sample_id,

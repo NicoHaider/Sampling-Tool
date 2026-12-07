@@ -2,63 +2,79 @@
 
 `AuditTrailPDF` rendert eine PDF-Datei via `reportlab.platypus`:
 
-- A4 Portrait, Engagement-Block oben, Tabelle aller Events, Footer mit
-  Seitenzahl und Erstellungszeit.
+- A4 quer. Seite 1 trägt den festen BDO-Briefkopf (Logo, Satz zur Ziehung,
+  Bearbeiter/Kunde/Prüfungstyp, siehe `pdf_letterhead`), Folgeseiten das Logo
+  oben links. Darunter die Tabelle aller Events, am Ende optional Statistiken.
+- Fußzeile auf jeder Seite: links (falls gewählt) BDO-Gesellschaft und
+  Standort-Adresse, rechts Erstellungszeit und Seitenzahl.
 - Korrektur-Events (`event_type='correction'`) erhalten einen Verweis
   („korrigiert #N") in der Aktion-Spalte.
-- Optional liegt ein **Briefpapier-Layer** hinter jeder Seite: Bild-
-  Briefpapier (PNG/JPG) wird im `onPage`-Hook des `SimpleDocTemplate`
-  gezeichnet; PDF-Briefpapier wird nach dem Bauen per `pypdf` als
-  vollflächiger, skalierter Hintergrund unter jede Seite gemerged
-  (S3.2a, siehe `_merge_briefpapier_pdf`).
 """
 
 from __future__ import annotations
 
-import logging
 from collections import Counter
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Final
 
-from pypdf import PdfReader, PdfWriter, Transformation
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
     KeepTogether,
+    PageTemplate,
     Paragraph,
-    SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
 
-from sampling_tool.config import BDO_GREY, BDO_RED, DEFAULT_BRIEFPAPIER, EVENT_TYPE_LABELS
+from sampling_tool.config import BDO_GREY, BDO_RED, EVENT_TYPE_LABELS
 from sampling_tool.core.formatting import format_event_timestamp
 from sampling_tool.core.models import AuditEvent, Engagement
 from sampling_tool.core.provenance import format_event_details
 from sampling_tool.io._atomic import atomic_output
 from sampling_tool.io.bdo_locations import BdoCompany, BdoLocation
-from sampling_tool.io.briefpapier import BriefpapierConfig, get_default_briefpapier
-
-logger = logging.getLogger(__name__)
+from sampling_tool.io.pdf_letterhead import (
+    build_header,
+    draw_logo,
+    format_footer_address,
+    logo_size,
+    truncate_to_width,
+)
 
 _BDO_RED_COLOR: Final = colors.HexColor(BDO_RED)
 _GREY_LIGHT: Final = colors.HexColor("#D9D9D9")
 _GREY_CORRECTION: Final = colors.HexColor("#FFF3D6")
 
-# Sprint 33 – Adressblock oben rechts (Gesellschaft fett + Standort-Adresse).
-_ADDRESS_COMPANY_COLOR: Final = colors.HexColor("#333333")
-_ADDRESS_TEXT_COLOR: Final = colors.HexColor("#595959")
-# Zwei-Spalten-Kopf (Titel links, Adresse rechts). Summe ≤ 257mm Nutzbreite.
-_HEADER_LEFT_WIDTH: Final[float] = 145 * mm
-_HEADER_RIGHT_WIDTH: Final[float] = 112 * mm
+# Seitengeometrie (Sprint 33: A4 quer; Sprint 101: Briefkopf).
+_PAGESIZE: Final[tuple[float, float]] = landscape(A4)
+_MARGIN_X: Final[float] = 20 * mm
+_FRAME_WIDTH: Final[float] = _PAGESIZE[0] - 2 * _MARGIN_X
+_BOTTOM_MARGIN: Final[float] = 22 * mm
+# Seite 1: der Kopf (mit Logo) steht im Fluss ganz oben.
+_TOP_MARGIN_FIRST: Final[float] = 12 * mm
+# Folgeseiten: Logo-Oberkante so weit unter der Blattkante, darunter mindestens
+# `_LOGO_GAP` bis zum Rahmen – der Tabellenkopf überlappt das Logo nie, auch
+# nicht bei einem höheren Ersatz-Logo (Höhe aus der Datei).
+_LOGO_TOP: Final[float] = 14 * mm
+_LOGO_GAP: Final[float] = 5 * mm
+_HEADER_SPACING: Final[float] = 6 * mm
+
+# Fußzeile: rechts Zeit und Seite (8 pt), links die Adresse (7 pt), gekürzt auf
+# den Platz bis `_FOOTER_GAP` vor dem rechten Text.
+_FOOTER_BASELINE: Final[float] = 12 * mm
+_FOOTER_FONT: Final[str] = "Helvetica"
+_FOOTER_RIGHT_SIZE: Final[float] = 8
+_FOOTER_ADDRESS_SIZE: Final[float] = 7
+_FOOTER_GAP: Final[float] = 6 * mm
+_FOOTER_COLOR: Final = colors.HexColor(BDO_GREY)
 
 # Sprint 10.4 – Event-Tabelle wird in Sub-Tables zu je `CHUNK_SIZE` Rows
 # gesplittet. reportlab.platypus.Table hat quadratisches Layout-Verhalten
@@ -115,61 +131,17 @@ _USER_CELL_INNER_WIDTH: Final[float] = (
 class AuditTrailPDF:
     """Erzeugt das AuditTrail-PDF für ein Engagement.
 
-    `briefpapier` kann sein:
-    - `Path` – nutzt explizit diese Datei als Hintergrund,
-    - `BriefpapierConfig` – komplette Konfiguration,
-    - `None` – das System sucht nach einem Default (User-Ordner +
-      Resource-Ordner). Findet sich nichts, läuft der Report ohne
-      Briefpapier-Layer.
+    `company`/`location` (Sprint 33) erscheinen, falls gesetzt, als Adresszeile
+    in der Fußzeile jeder Seite.
     """
 
     def __init__(
         self,
-        briefpapier: Path | BriefpapierConfig | None = None,
         location: BdoLocation | None = None,
         company: BdoCompany | None = None,
     ) -> None:
-        if isinstance(briefpapier, Path):
-            if not briefpapier.exists():
-                raise FileNotFoundError(f"Briefpapier-Datei nicht gefunden: {briefpapier}")
-            self.briefpapier_config: BriefpapierConfig | None = BriefpapierConfig(
-                background_image=briefpapier
-            )
-        elif isinstance(briefpapier, BriefpapierConfig):
-            self.briefpapier_config = briefpapier
-        else:
-            self.briefpapier_config = get_default_briefpapier()
-        # Sprint 33 – optionaler BDO-Adressblock. Beide None ⇒ heutiges Verhalten.
         self.location = location
         self.company = company
-
-    @property
-    def briefpapier(self) -> Path | None:
-        """Pfad zum aktiven Briefpapier oder `None`."""
-        if self.briefpapier_config is None:
-            return None
-        return self.briefpapier_config.background_image
-
-    def _is_placeholder_briefpapier(self) -> bool:
-        """`True`, wenn das aktive Briefpapier exakt das mitgelieferte
-        Platzhalter-PDF ist. Bewusst Vergleich gegen `DEFAULT_BRIEFPAPIER`
-        (nicht „ist das Default-Auflösungsergebnis", das auch ein User-Override
-        sein kann)."""
-        return self.briefpapier is not None and self.briefpapier == DEFAULT_BRIEFPAPIER
-
-    def _draws_address_block(self) -> bool:
-        """Adressblock nur zeichnen, wenn Gesellschaft ODER Standort gewählt ist
-        UND das aktive Briefpapier der Platzhalter ist (dessen Kopf der Block
-        ersetzt). Bei echtem Briefpapier hat dieses einen eigenen Kopf → nicht."""
-        has_address = self.location is not None or self.company is not None
-        return has_address and self._is_placeholder_briefpapier()
-
-    def _resolve_background(self) -> Path | None:
-        """Hintergrund-Briefpapier oder `None`. Wird der Adressblock gezeichnet,
-        unterdrücken wir den Platzhalter (kein doppelter Kopf)."""
-        if self._draws_address_block():
-            return None
-        return self.briefpapier
 
     def render(
         self,
@@ -181,164 +153,74 @@ class AuditTrailPDF:
         """Schreibt das PDF nach `output_path` und gibt den Pfad zurück.
 
         `include_statistics=False` lässt den abschließenden Statistik-Block
-        weg – nützlich für minimale Trail-Exports.
+        weg – nützlich für minimale Trail-Exports. Fehlt das BDO-Logo, wirft
+        `pdf_letterhead.LetterheadError`, bevor eine Datei angelegt wird.
         """
-        draws_address = self._draws_address_block()
         story: list[Any] = []
-        story.extend(
-            _build_header(
-                engagement,
-                location=self.location if draws_address else None,
-                company=self.company if draws_address else None,
-            )
-        )
-        story.append(Spacer(1, 6 * mm))
+        story.extend(build_header(engagement, events, _FRAME_WIDTH))
+        story.append(Spacer(1, _HEADER_SPACING))
         story.extend(_build_event_table(events))
         if include_statistics:
             story.extend(_build_statistics(events))
 
-        background = self._resolve_background()
-        is_pdf_background = background is not None and background.suffix.lower() == ".pdf"
-        pagesize = landscape(A4)
-        on_page = _make_on_page(None if is_pdf_background else background)
-
-        if is_pdf_background:
-            assert background is not None  # narrows for mypy; is_pdf_background implies this
-            buffer = BytesIO()
-            _new_doc(buffer, engagement, pagesize).build(
-                story, onFirstPage=on_page, onLaterPages=on_page
-            )
-            merged = _merge_briefpapier_pdf(buffer.getvalue(), background, pagesize)
-            with atomic_output(output_path) as tmp:
-                tmp.write_bytes(merged)
-        else:
-            with atomic_output(output_path) as tmp:
-                _new_doc(str(tmp), engagement, pagesize).build(
-                    story, onFirstPage=on_page, onLaterPages=on_page
-                )
+        footer_address = format_footer_address(self.company, self.location)
+        with atomic_output(output_path) as tmp:
+            _new_doc(str(tmp), engagement, footer_address).build(story)
         return output_path
 
 
-def _new_doc(
-    target: str | BytesIO, engagement: Engagement, pagesize: tuple[float, float]
-) -> SimpleDocTemplate:
-    """Gemeinsame `SimpleDocTemplate`-Konstruktion für beide Render-Zweige
-    (direkt in den atomaren Tmp-Pfad ODER in einen `BytesIO`-Puffer vor dem
-    PDF-Briefpapier-Merge, S3.2a)."""
-    return SimpleDocTemplate(
+def _new_doc(target: str, engagement: Engagement, footer_address: str | None) -> BaseDocTemplate:
+    """Dokument mit zwei Seitenvorlagen: „first" (Kopf im Fluss) und „later" (Logo oben)."""
+    page_height = _PAGESIZE[1]
+    _logo_width, logo_height = logo_size()
+    later_top = _LOGO_TOP + logo_height + _LOGO_GAP
+
+    def frame(top_margin: float, frame_id: str) -> Frame:
+        return Frame(
+            _MARGIN_X,
+            _BOTTOM_MARGIN,
+            _FRAME_WIDTH,
+            page_height - top_margin - _BOTTOM_MARGIN,
+            id=frame_id,
+        )
+
+    def on_first(canvas: Canvas, doc: Any) -> None:
+        _draw_footer(canvas, doc, footer_address)
+
+    def on_later(canvas: Canvas, doc: Any) -> None:
+        draw_logo(canvas, _MARGIN_X, page_height - _LOGO_TOP)
+        _draw_footer(canvas, doc, footer_address)
+
+    return BaseDocTemplate(
         target,
-        pagesize=pagesize,
-        leftMargin=20 * mm,
-        rightMargin=20 * mm,
-        topMargin=22 * mm,
-        bottomMargin=22 * mm,
+        pagesize=_PAGESIZE,
+        leftMargin=_MARGIN_X,
+        rightMargin=_MARGIN_X,
+        topMargin=_TOP_MARGIN_FIRST,
+        bottomMargin=_BOTTOM_MARGIN,
         title=f"AuditTrail – {engagement.client_name}",
         author=engagement.auditor_name,
+        pageTemplates=[
+            PageTemplate(
+                id="first",
+                frames=[frame(_TOP_MARGIN_FIRST, "first")],
+                onPage=on_first,
+                pagesize=_PAGESIZE,
+                autoNextPageTemplate="later",
+            ),
+            PageTemplate(
+                id="later",
+                frames=[frame(later_top, "later")],
+                onPage=on_later,
+                pagesize=_PAGESIZE,
+            ),
+        ],
     )
 
 
 # ---------------------------------------------------------------------------
 # Story-Bausteine
 # ---------------------------------------------------------------------------
-
-
-def _build_header(
-    engagement: Engagement,
-    location: BdoLocation | None = None,
-    company: BdoCompany | None = None,
-) -> list[Any]:
-    styles = getSampleStyleSheet()
-    title_style = ParagraphStyle(
-        "BDOTitle",
-        parent=styles["Title"],
-        textColor=_BDO_RED_COLOR,
-        fontSize=18,
-        leading=22,
-        spaceAfter=4,
-    )
-    meta_style = ParagraphStyle(
-        "BDOMeta",
-        parent=styles["BodyText"],
-        fontSize=10,
-        leading=14,
-    )
-
-    title_block: list[Any] = [
-        Paragraph("AuditTrail", title_style),
-        Paragraph(f"<b>Mandant:</b> {_escape(engagement.client_name)}", meta_style),
-        Paragraph(
-            f"<b>Prüfungstyp:</b> {_escape(engagement.audit_type or '—')}",
-            meta_style,
-        ),
-        Paragraph(
-            f"<b>Auditor:</b> {_escape(engagement.auditor_name)} "
-            f"({_escape(engagement.auditor_position or '—')})",
-            meta_style,
-        ),
-    ]
-
-    # Ohne Gesellschaft/Standort bleibt der Kopf exakt wie bisher (Backward-Compat).
-    if location is None and company is None:
-        return title_block
-
-    address_block = _build_address_block(location, company)
-    header_table = Table(
-        [[title_block, address_block]],
-        colWidths=[_HEADER_LEFT_WIDTH, _HEADER_RIGHT_WIDTH],
-    )
-    header_table.setStyle(
-        TableStyle(
-            [
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-            ]
-        )
-    )
-    return [header_table]
-
-
-def _build_address_block(
-    location: BdoLocation | None,
-    company: BdoCompany | None,
-) -> list[Any]:
-    """Rechtsbündiger Adressblock: Gesellschaftsname fett oben, darunter die
-    Standort-Adresse. Leere Felder werden ausgelassen (keine Leerzeile)."""
-    styles = getSampleStyleSheet()
-    company_style = ParagraphStyle(
-        "BDOCompany",
-        parent=styles["BodyText"],
-        fontName="Helvetica-Bold",
-        fontSize=10,
-        leading=13,
-        alignment=TA_RIGHT,
-        textColor=_ADDRESS_COMPANY_COLOR,
-    )
-    address_style = ParagraphStyle(
-        "BDOAddress",
-        parent=styles["BodyText"],
-        fontSize=9,
-        leading=12,
-        alignment=TA_RIGHT,
-        textColor=_ADDRESS_TEXT_COLOR,
-    )
-
-    lines: list[Any] = []
-    if company is not None and company.name:
-        lines.append(Paragraph(_escape(company.name), company_style))
-    if location is not None:
-        if location.street:
-            lines.append(Paragraph(_escape(location.street), address_style))
-        city_line = " ".join(part for part in (location.postal_code, location.city) if part)
-        if city_line:
-            lines.append(Paragraph(_escape(city_line), address_style))
-        if location.phone:
-            lines.append(Paragraph(f"Tel: {_escape(location.phone)}", address_style))
-        if location.email:
-            lines.append(Paragraph(_escape(location.email), address_style))
-    return lines
 
 
 def _build_event_table(events: list[AuditEvent]) -> list[Any]:
@@ -606,111 +488,27 @@ def _build_statistics(events: list[AuditEvent]) -> list[Any]:
 
 
 # ---------------------------------------------------------------------------
-# Page-Hook: Briefpapier + Footer
+# Fußzeile
 # ---------------------------------------------------------------------------
 
 
-def _make_on_page(briefpapier: Path | None):  # type: ignore[no-untyped-def]
-    """Baut einen onPage-Callback für `SimpleDocTemplate.build`.
+def _draw_footer(canvas: Canvas, doc: Any, address: str | None) -> None:
+    """Rechts „Generiert am … – Seite n", links (falls gewählt) die BDO-Adresse.
 
-    Der Callback hat die reportlab-Signatur `(canvas, doc)` – die akzeptieren
-    wir hier dynamisch, weil reportlab keine sauberen Typ-Stubs hat.
+    Die Adresse wird auf den Platz vor dem rechten Text gekürzt, nie umbrochen.
     """
-
-    def _on_page(canvas: Canvas, doc: Any) -> None:
-        if briefpapier is not None:
-            _draw_background(canvas, briefpapier, doc.pagesize)
-        _draw_footer(canvas, doc)
-
-    return _on_page
-
-
-def _draw_background(canvas: Canvas, source: Path, pagesize: tuple[float, float]) -> None:
-    """Zeichnet ein Bild-Briefpapier (PNG/JPG) hinter den Content.
-
-    PDF-Briefpapier wird seit S3.2a nicht mehr hier gezeichnet, sondern nach
-    dem Bauen des Reports per `pypdf`-Post-Merge eingebettet, siehe
-    `_merge_briefpapier_pdf`.
-
-    Briefpapier ist optional (Sprint 47 / N-010): jeder Zeichenfehler wird
-    geloggt und übersprungen, der Rest des Reports rendert normal weiter –
-    nur der Briefpapier-Layer fehlt dann.
-    """
-    width, height = pagesize
     canvas.saveState()
-    try:
-        canvas.drawImage(
-            str(source),
-            0,
-            0,
-            width=width,
-            height=height,
-            preserveAspectRatio=True,
-            mask="auto",
-        )
-    except Exception as exc:
-        # Sprint 47 / N-010: ein korruptes/passwortgeschütztes/exotisches
-        # Briefpapier darf den gesamten PDF-Export nicht platzen lassen.
-        logger.warning(
-            "Briefpapier '%s' konnte nicht eingebettet werden (%s) – Report "
-            "wird ohne Briefpapier erzeugt.",
-            source.name,
-            exc,
-        )
-    finally:
-        canvas.restoreState()
-
-
-def _merge_briefpapier_pdf(
-    report_bytes: bytes, source: Path, pagesize: tuple[float, float]
-) -> bytes:
-    """Legt die erste Seite von `source` als vollflächigen, auf `pagesize`
-    skalierten Hintergrund unter jede Seite von `report_bytes` (S3.2a:
-    pypdf-Post-Merge statt der vorherigen Canvas-XObject-Bridge).
-
-    Briefpapier ist optional (Sprint 47 / N-010): jeder Parse-/Merge-Fehler
-    wird geloggt und übersprungen – `report_bytes` kommt dann unverändert
-    zurück, nur der Briefpapier-Layer fehlt. Eine leere Briefpapier-PDF (0
-    Seiten) wird ebenfalls übersprungen, aber bewusst OHNE WARN-Log (matcht
-    das bisherige Verhalten für diesen Fall).
-    """
-    try:
-        bp_reader = PdfReader(str(source))
-        bp_pages = bp_reader.pages
-        if not bp_pages:
-            return report_bytes
-        bp_page = bp_pages[0]
-        bp_width = float(bp_page.mediabox.width)
-        bp_height = float(bp_page.mediabox.height)
-        page_width, page_height = pagesize
-        transform = Transformation().scale(page_width / bp_width, page_height / bp_height)
-
-        report_reader = PdfReader(BytesIO(report_bytes))
-        writer = PdfWriter()
-        for page in report_reader.pages:
-            merged_page = writer.add_blank_page(width=page_width, height=page_height)
-            merged_page.merge_transformed_page(bp_page, transform)
-            merged_page.merge_page(page)
-        out = BytesIO()
-        writer.write(out)
-        return out.getvalue()
-    except Exception as exc:
-        # Sprint 47 / N-010: gleiche Graceful-Degradation wie _draw_background.
-        logger.warning(
-            "Briefpapier '%s' konnte nicht eingebettet werden (%s) – Report "
-            "wird ohne Briefpapier erzeugt.",
-            source.name,
-            exc,
-        )
-        return report_bytes
-
-
-def _draw_footer(canvas: Canvas, doc: Any) -> None:
-    canvas.saveState()
-    canvas.setFont("Helvetica", 8)
-    canvas.setFillColor(colors.grey)
+    canvas.setFillColor(_FOOTER_COLOR)
+    right_edge = doc.pagesize[0] - _MARGIN_X
     footer_text = f"Generiert am {datetime.now().strftime('%Y-%m-%d %H:%M')} – Seite {doc.page}"
-    canvas.drawCentredString(doc.pagesize[0] / 2, 12 * mm, footer_text)
+    canvas.setFont(_FOOTER_FONT, _FOOTER_RIGHT_SIZE)
+    canvas.drawRightString(right_edge, _FOOTER_BASELINE, footer_text)
+    if address:
+        right_start = right_edge - stringWidth(footer_text, _FOOTER_FONT, _FOOTER_RIGHT_SIZE)
+        available = right_start - _FOOTER_GAP - _MARGIN_X
+        line = truncate_to_width(address, _FOOTER_FONT, _FOOTER_ADDRESS_SIZE, available)
+        canvas.setFont(_FOOTER_FONT, _FOOTER_ADDRESS_SIZE)
+        canvas.drawString(_MARGIN_X, _FOOTER_BASELINE, line)
     canvas.restoreState()
 
 

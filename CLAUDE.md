@@ -181,11 +181,16 @@ ui ──▶ controllers ──▶ core ◀── io
     Stichproben-Export schreibt dann eine Zeile `Hinweis` ins Blatt
     „Metadaten" (ohne Ersetzung keine Zeile).
   - `pdf_report.py` – `AuditTrailPDF` via `reportlab.platypus`.
-    A4-Querformat (`landscape(A4)`, seit Sprint 33), Engagement-Block oben, Event-Tabelle mit
-    Korrektur-Highlight, Footer mit Seitenzahl + Zeitstempel. Optionales
-    Briefpapier (PNG/JPG) wird via `onPage`-Hook hinter den Content gelegt.
-    Falls kein Briefpapier explizit übergeben wird, lädt
-    `get_default_briefpapier()` automatisch ein Default (s. unten).
+    A4-Querformat (`landscape(A4)`, seit Sprint 33), Event-Tabelle mit
+    Korrektur-Highlight. **Sprint 101:** fester BDO-Briefkopf aus
+    `pdf_letterhead.py` – Seite 1: Logo | Satz zur Ziehung | Bearbeiter/Kunde/
+    Prüfungstyp; Folgeseiten: Logo oben links (`BaseDocTemplate` mit Vorlagen
+    „first"/„later", oberer Rand aus der Logo-Höhe). Fußzeile: rechts
+    Zeitstempel + Seite, links (falls gewählt) Gesellschaft · Standort-Adresse,
+    auf die freie Breite gekürzt. Logo `config.BDO_LOGO`
+    (`resources/branding/bdo_logo.png`); fehlt es, wirft der Export
+    `LetterheadError`, bevor eine Datei entsteht. Kein Hintergrund-Layer,
+    kein PDF-Merge.
     Sprint 10.4 – die Event-Tabelle wird in Sub-Tables zu je
     `CHUNK_SIZE=500` Rows gerendert (`_build_event_flowables`); kurze
     Zellen bleiben rohe `str` statt `Paragraph` (`_format_cell`,
@@ -211,21 +216,13 @@ ui ──▶ controllers ──▶ core ◀── io
     was IO transitiv an PyQt6 gebunden hat (Layer-Verletzung). Der
     grep-Schutz dafür sitzt in `tests/unit/test_io_charts.py::
     TestQtFreeImport`.
-  - `briefpapier.py` – `BriefpapierConfig` (frozen) + `get_default_briefpapier()`.
-    Resolution-Order: zuerst User-Override unter `BRIEFPAPIER_DIR`
-    (`~/Documents/BDO Audit Sampling/briefpapier/bdo_letterhead.{png,jpg,jpeg,pdf}`),
-    danach das Paket-Default `config.DEFAULT_BRIEFPAPIER`
-    (Platzhalter-PDF unter `<package>/resources/briefpapier/bdo_placeholder.pdf`).
-    Wenn beides fehlt, läuft der Report ohne Briefpapier-Layer.
-    Der Controller hängt zusätzlich `settings.custom_briefpapier_path`
-    (aus dem Settings-Dialog) als höchste Priorität vor (siehe
-    `MainController._resolve_briefpapier`). **Sprint 53 / S3.2a:**
-    PDF-Briefpapier wird nicht mehr im `onPage`-Hook gezeichnet, sondern
-    nach dem Bauen des Reports per `pypdf` (`merge_transformed_page`) als
-    vollflächiger, auf `landscape(A4)` skalierter Hintergrund unter jede
-    Seite gemerged (`pdf_report._merge_briefpapier_pdf`) – `pdfrw` ist
-    komplett raus. PNG/JPG bleibt unverändert im `onPage`-Hook via
-    `canvas.drawImage`.
+  - `pdf_letterhead.py` (Sprint 101) – Qt-frei: `build_intro_sentence`
+    (Ziehungen = `config.EVENT_TYPE_SAMPLING` unter den exportierten Events,
+    Datum via `format_event_date` wie die Zeitstempel-Spalte), `build_header`,
+    `logo_size`/`draw_logo` (34 mm breit, `mask="auto"`),
+    `format_footer_address`, `truncate_to_width`. Ein eigenes Briefpapier
+    über einen Dateipfad gibt es nicht mehr; pypdf ist nur noch Test-
+    Abhängigkeit (`dev`-Extra).
 - **`persistence/`** – SQLite über sqlite3 (kein ORM-Overhead).
   - `database.py` – `Database`-Wrapper mit WAL+FK-PRAGMAs, `session()`-Transaktionen,
     `savepoint()`-Helper für nestbare Repo-Transaktionen, automatische Migrations.
@@ -329,8 +326,7 @@ ui ──▶ controllers ──▶ core ◀── io
     verweigern Stichproben, die nicht in der Sidebar-Liste stehen. `persist_
     state()` / `restore_state()`-Lebenszyklus, `refresh_audit_trail()` /
     `refresh_dashboard()` / `refresh_views()`, `select_dataset(id)`
-    (geteilt von Selection- und WorkspaceController), `resolve_brief
-    papier()`, `default_export_dir()`, `error(message)`, `reset_to_
+    (geteilt von Selection- und WorkspaceController), `default_export_dir()`, `error(message)`, `reset_to_
     welcome()`, `apply_new_settings()`. `AUDIT_EVENT_DISPLAY_LIMIT =
     10_000` als zentrale Konstante (vorher 4× hardgecodet, Pass-2 Q-008).
   - `controllers/engagement_controller.py` – Engagement-Lifecycle:
@@ -381,8 +377,8 @@ ui ──▶ controllers ──▶ core ◀── io
   - `controllers/export_controller.py` – 4 Export-Handler:
     `handle_export_sample` (Excel via `ExcelExporter` mit `DatasetRepo`
     – der Exporter holt die Sample-Rows selbst), `handle_export_audit_
-    pdf` (AuditTrail-PDF mit Briefpapier-Resolution + Zeitraum-/Type-
-    Filter), `handle_export_excel_report` (Multi-Sheet via
+    pdf` (AuditTrail-PDF mit Zeitraum-/Type-Filter, Gesellschaft/Standort
+    für die Fußzeile), `handle_export_excel_report` (Multi-Sheet via
     `MultiSheetReportExporter`), `handle_export_html_report` (Jinja2-
     HTML via `HtmlReportGenerator`). Plus interner `_next_sample_id_
     for_export` für die ID-Spalte im Dateiname-Token.
@@ -522,7 +518,7 @@ ui ──▶ controllers ──▶ core ◀── io
   - `dialogs/export_audit_pdf_dialog.py` – `ExportAuditPdfDialog` mit
     Zeitraum-Filter (zwei optional aktivierbare `QDateEdit`),
     Aktionstyp-Selektion (Checkbox-Liste je verfügbarem Event-Typ),
-    Briefpapier-Toggle (disabled wenn nicht konfiguriert) und
+    Gesellschaft/Standort (je mit „Keine Angabe", `_bdo_choice.py`) und
     Statistik-Seite-Toggle. Liefert `ExportAuditPdfDialogResult`.
   - `dialogs/export_excel_report_dialog.py` – `ExportExcelReportDialog`
     mit Sheet-Selektion (Übersicht/AuditTrail/Samples/Statistiken,
@@ -577,8 +573,7 @@ ui ──▶ controllers ──▶ core ◀── io
     `QSettings` (`presets/json`). Domain-Modell + JSON liegen in
     `core/presets.py`. Siehe CHANGELOG.md („Sampling-Presets (Sprint 23)").
   - `dialogs/settings_dialog.py` – `SettingsDialog` mit 3 Tabs
-    (Allgemein / Reports / Erweitert), Reset-Button und Briefpapier-
-    Vorschau via `QDesktopServices`. Konstruktor nimmt das aktuelle
+    (Allgemein / Reports / Erweitert) und Reset-Button. Konstruktor nimmt das aktuelle
     `AppSettings`; OK liefert ein neues `AppSettings`, Cancel `None`.
   - `dialogs/template_manager_dialog.py` – `TemplateManagerDialog` (Sprint 28,
     Sprint 32): Verwaltungsfenster für Vorlagen (Liste + Neue Vorlage/Bearbeiten/
@@ -597,10 +592,9 @@ für Anwender-Präferenzen:
 - `engagements_dir` – Default-Pfad für die SQLite-Ablage.
 - `reset_keeps_filter` – Reset entfernt nur das Sample, lässt den
   Filter stehen.
-- `default_include_briefpapier` / `default_include_statistics` –
-  Default-Checkboxen im AuditTrail-PDF-Dialog.
-- `custom_briefpapier_path` – User-Override für das Briefpapier
-  (höchste Priorität in `_resolve_briefpapier`).
+- `default_include_statistics` – Default-Checkbox im AuditTrail-PDF-Dialog.
+  Die Schlüssel der entfernten Briefpapier-Option (`_LEGACY_BRIEFPAPIER_KEYS`)
+  werden beim Laden ignoriert und beim Speichern gelöscht (Sprint 101).
 - `advanced_mode` – Master-Schalter: zeigt im Sampling-Dialog **alle**
   erweiterten Funktionen (Cluster, Geschichtet, Spalten-Filter). Default
   `False` – auch für Bestandsuser ohne `advanced_mode`-Key. Seit Sprint 22
@@ -654,13 +648,13 @@ Stattdessen den zentralen Resolver in `sampling_tool.resources` nutzen:
 - **`shared_resource("foo/bar")`** – Top-Level `resources/`-Ordner:
   - Dev: `resources/foo/bar` (im Projekt-Root)
   - Bundle: `sys._MEIPASS/resources/foo/bar`
-  - Beispiele: `briefpapier/bdo_placeholder.pdf`,
+  - Beispiele: `branding/bdo_logo.png`,
     `templates/audit_report.html`, `icons/app.icns`.
 
 Konsequenzen:
 
 - Neue Resources im Projekt-Root `resources/` ablegen, wenn sie eher
-  "Daten" sind (Templates, Briefpapier, Icons). Inside-Package nur dann,
+  "Daten" sind (Templates, Logo, Icons). Inside-Package nur dann,
   wenn die Datei eng mit Code verzahnt ist (Stylesheets, Migrations).
 - Wer Resources lädt, importiert `from sampling_tool.resources import
   package_resource, shared_resource` – kein direkter Pfadbau mehr.
@@ -684,8 +678,8 @@ Workaround).
   Bericht mit Exit 1 ab (`--skip-self-check` nur für Notfälle).
 - **Selbsttest (`--self-check <pfad>`):** `sampling_tool/self_check.py`,
   Abzweig ganz am Anfang von `__main__.main()` – ohne `QApplication`, Fenster,
-  QSettings. Benutzt Pillow, Briefpapier-Prüfung, pypdf, reportlab,
-  matplotlib, openpyxl+calamine, den RNG-Vertrag (Golden-Vektor) und PyQt6
+  QSettings. Benutzt Pillow, reportlab, den BDO-Briefkopf (Check
+  `letterhead`: AuditTrail-PDF mit `config.BDO_LOGO`), matplotlib, openpyxl+calamine, den RNG-Vertrag (Golden-Vektor) und PyQt6
   je einmal funktional; JSON-Bericht in die Datei (Windows-Paket hat
   `console=False`), Exit 0/1. Fängt Module, die erst bei Bedarf importiert
   werden und dem Paket fehlen – der 10-s-Start-Smoke sieht die nie.
@@ -697,11 +691,10 @@ Workaround).
   `tests/_workflow_policy.py::check_self_check_runs_before_gui_smoke`).
 - **Spec-File:** `sampling_tool.spec` (PyInstaller-Konfiguration). One-folder
   Mode, `noarchive=False`. Resources werden unter `sampling_tool/...`
-  gebundelt, damit `Path(__file__).parent / ...`-Lookups (Briefpapier,
+  gebundelt, damit `Path(__file__).parent / ...`-Lookups (Logo,
   QSS, HTML-Templates) im Frozen-Bundle weiterhin funktionieren.
 - **Hidden Imports:** matplotlib-Backends, openpyxl-Writer, reportlab-Font-
-  Tabellen, `pypdf` (seit Sprint 53 Runtime-Dependency, ersetzt `pdfrw`),
-  Pillow mit PNG-/JPEG-Plugin (seit Sprint 95 explizit, vorher nur transitiv),
+  Tabellen, Pillow mit PNG-/JPEG-Plugin (seit Sprint 95 explizit, vorher nur transitiv),
   `platformdirs`. PyInstaller findet diese nicht automatisch – im Spec
   explizit aufgeführt.
 - **Icons:** `resources/icons/app.icns` (Mac) + `app.ico` (Windows). Werden

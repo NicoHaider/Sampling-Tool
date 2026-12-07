@@ -77,7 +77,6 @@ def _build_audit_pdf(output_dir: Path | None) -> AnyExportDialog:
     return ExportAuditPdfDialog(
         engagement=_engagement(),
         event_types_available=["sampling", "import"],
-        briefpapier_available=True,
         default_output_dir=output_dir,
     )
 
@@ -317,7 +316,7 @@ class TestSingleWiringPoint:
     solange kein Dialog selbst `setEnabled` ruft, KÖNNEN Button und Hinweis
     nicht auseinanderlaufen. Strukturell über den AST geprüft statt per grep –
     ein Kommentar oder ein Vorkommen in einer anderen Methode (z. B.
-    `_cb_briefpapier.setEnabled(False)` im PDF-Dialog, völlig legitim) soll
+    ein `setEnabled(False)` an einer Checkbox, völlig legitim) soll
     das Gate weder falsch-rot noch falsch-grün machen.
     """
 
