@@ -160,9 +160,13 @@ FILTER_OPERATOR_LABELS: Final[dict[str, str]] = {
     "lte": "≤",
 }
 
+# Event-Typ einer Stichprobenziehung (Sprint 101: der Satz im PDF-Briefkopf
+# zählt die Ziehungen; der `AuditLogger` schreibt ihn).
+EVENT_TYPE_SAMPLING: Final[str] = "sampling"
+
 # Reihenfolge = Reihenfolge im „Aktion"-Filter des AuditTrail-Tabs.
 EVENT_TYPE_LABELS: Final[dict[str, str]] = {
-    "sampling": "Stichprobe",
+    EVENT_TYPE_SAMPLING: "Stichprobe",
     # Sprint 89 / C: der Event-Typ bleibt `reset`, er hebt nur die Markierung
     # einer Stichprobe auf – gelöscht wird nichts.
     "reset": "Auswahl aufgehoben",
@@ -280,6 +284,12 @@ SUPPORTED_CSV_SUFFIXES: Final[tuple[str, ...]] = (".csv", ".tsv")
 # und Projekte bleiben, wo sie sind (`LEGACY_ENGAGEMENTS_DIR`).
 ENGAGEMENTS_DIR: Final[Path] = Path.home() / "BDO Audit Sampling"
 LEGACY_ENGAGEMENTS_DIR: Final[Path] = Path.home() / "Documents" / "BDO Audit Sampling"
+
+# Sprint 101: BDO-Logo des festen Briefkopfs im AuditTrail-PDF (Projekt-Root
+# `resources/branding/`, im Paket unter `_MEIPASS/resources/branding/`). Eine
+# höher aufgelöste PNG mit Transparenz kann die Datei unter demselben Namen
+# ersetzen; die Druckhöhe folgt dem Seitenverhältnis der Datei.
+BDO_LOGO: Final[Path] = shared_resource("branding/bdo_logo.png")
 
 # Ablage für ein optionales Briefpapier (PNG/JPG/PDF), das beim Generieren
 # von PDF-Reports als Hintergrund eingelegt wird. User-Override für das

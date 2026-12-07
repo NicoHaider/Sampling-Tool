@@ -15,6 +15,7 @@ from sampling_tool.core.formatting import (
     ensure_utc,
     format_audit_details,
     format_cell_value,
+    format_event_date,
     format_event_timestamp,
     format_header_row,
     format_optional_timestamp,
@@ -55,6 +56,25 @@ class TestFormatEventTimestamp:
         assert out[10] == " "
         assert out[13] == ":"
         assert out[16] == ":"
+
+
+class TestFormatEventDate:
+    """Sprint 101: Datum für den Satz im PDF-Briefkopf – dieselbe Umrechnung
+    in Ortszeit wie die Zeitstempel-Spalte, nur als TT.MM.JJJJ."""
+
+    def test_datum_ist_der_tag_der_zeitstempelspalte(self) -> None:
+        # Kurz vor Mitternacht UTC: in jeder Zeitzone östlich von UTC schon der Folgetag.
+        ts = datetime(2026, 5, 11, 23, 30, tzinfo=UTC)
+        year, month, day = format_event_timestamp(ts)[:10].split("-")
+        assert format_event_date(ts) == f"{day}.{month}.{year}"
+
+    def test_format_tt_mm_jjjj(self) -> None:
+        ts = datetime(2026, 3, 4, 12, 0, tzinfo=UTC)
+        assert format_event_date(ts) == ensure_utc(ts).astimezone().strftime("%d.%m.%Y")
+
+    def test_naiver_zeitstempel_gilt_als_utc(self) -> None:
+        naive = datetime(2026, 5, 11, 23, 30)
+        assert format_event_date(naive) == format_event_date(naive.replace(tzinfo=UTC))
 
 
 class TestFormatOptionalTimestamp:
