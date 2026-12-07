@@ -1,9 +1,9 @@
-"""Integration: AuditTrailPDF – Audit-Events → PDF mit optionalem Briefpapier.
+"""Integration: AuditTrailPDF – Audit-Events → PDF mit festem BDO-Briefkopf.
 
-`pypdf` und `pillow` werden hart importiert, nicht über `pytest.importorskip`:
-beide stehen in `[project.dependencies]`, ein Skip könnte hier also nie legitim
-auslösen – er würde nur eine kaputte Installation verdecken, und zwar für diese
-ganze Datei auf einmal (Sprint 80 / §4.2).
+`pypdf` wird hart importiert, nicht über `pytest.importorskip`: es steht seit
+Sprint 101 im `dev`-Extra, ein Skip könnte hier also nie legitim auslösen – er
+würde nur eine kaputte Test-Umgebung verdecken, und zwar für diese ganze Datei
+auf einmal (Sprint 80 / §4.2).
 """
 
 from __future__ import annotations
@@ -16,13 +16,29 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from PIL import Image
 from pypdf import PdfReader
+from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Table
+from reportlab.platypus import BaseDocTemplate, KeepTogether, Paragraph, Table
 
+from sampling_tool import config
+from sampling_tool.config import EVENT_TYPE_SAMPLING
+from sampling_tool.core.formatting import format_event_date
 from sampling_tool.core.models import AuditEvent, Engagement
-from sampling_tool.io.bdo_locations import company_by_key, location_by_key
+from sampling_tool.io.bdo_locations import (
+    BdoCompany,
+    BdoLocation,
+    company_by_key,
+    location_by_key,
+)
+from sampling_tool.io.pdf_letterhead import (
+    INTRO_RANGE,
+    INTRO_SINGLE,
+    LOGO_MISSING_MESSAGE,
+    LOGO_WIDTH_MM,
+    LetterheadError,
+    format_footer_address,
+)
 from sampling_tool.io.pdf_report import (
     _CELL_STRING_THRESHOLD,
     _EVENT_TABLE_COL_WIDTHS,
@@ -30,7 +46,9 @@ from sampling_tool.io.pdf_report import (
     AuditTrailPDF,
     _build_event_table,
     _build_statistics,
+    _new_doc,
 )
+from tests._pdf_inspect import fragments, image_boxes, normalized, page_texts
 
 
 @pytest.fixture
@@ -78,15 +96,6 @@ def events() -> list[AuditEvent]:
     ]
 
 
-@pytest.fixture
-def briefpapier_png(tmp_path: Path) -> Path:
-    """Echtes 200x280 PNG (per Pillow erzeugt) – simuliert ein DIN-A4-Briefpapier."""
-    path = tmp_path / "briefpapier.png"
-    img = Image.new("RGB", (200, 280), color=(245, 245, 245))
-    img.save(path, format="PNG")
-    return path
-
-
 class TestAuditTrailPDF:
     def test_generiert_pdf_mit_korrektem_pfad(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
@@ -100,72 +109,29 @@ class TestAuditTrailPDF:
     def test_pdf_report_atomic_no_partial_on_build_error(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
     ) -> None:
-        """N-010-PDF-Write: `SimpleDocTemplate`/`doc.build` schrieben bisher
-        direkt auf `output_path` – ein Fehler mittendrin im Rendering (z. B.
-        ein defektes Briefpapier, das trotz Sprint-47-Robustheit eine andere
-        Exception auslöst, oder schlicht ein reportlab-interner Fehler)
-        hinterließ eine halbe/korrupte PDF am Ziel. Jetzt: atomar.
+        """N-010-PDF-Write: ein Fehler mittendrin im Rendering hinterlässt keine
+        halbe PDF am Ziel – gebaut wird in den atomaren Tmp-Pfad.
 
         reportlab puffert den kompletten Inhalt im Speicher und schreibt erst
-        ganz am Ende (`canvas.save()` → `PDFDocument.SaveToFile`) – ein Mock,
-        der `.build()` sofort mit einer Exception abbricht, würde nie echte
-        Bytes aufs Ziel schreiben und den Bug damit nicht reproduzieren.
-        Der Side-Effect hier schreibt deshalb erst selbst ein paar Bytes an
-        den tatsächlich von `SimpleDocTemplate` verwendeten Pfad (`self.
-        filename` – vor der Migration `output_path`, danach der atomare
-        Tmp-Pfad), bevor er abstürzt – das simuliert einen echten
-        Mitten-im-Schreiben-Crash.
-
-        S3.2a: dieser Zweig (Bild-/kein-Briefpapier) baut weiterhin direkt in
-        den atomaren Tmp-Pfad – daher briefpapier explizit auf `None`, um
-        NICHT über den PDF-Merge-Zweig zu laufen (dessen eigene Atomicity
-        `test_pdf_report_atomic_no_partial_on_build_error_pdf_briefpapier`
-        prüft).
+        ganz am Ende (`canvas.save()`) – ein Mock, der `.build()` sofort mit einer
+        Exception abbricht, würde nie echte Bytes aufs Ziel schreiben. Der
+        Side-Effect schreibt deshalb erst selbst ein paar Bytes an den Pfad, den
+        das Dokument tatsächlich nutzt (`doc.filename`), und stürzt dann ab.
         """
-        from sampling_tool.io.briefpapier import BriefpapierConfig
 
-        def _boom(doc: SimpleDocTemplate, *args: object, **kwargs: object) -> None:
+        def _boom(doc: BaseDocTemplate, *args: object, **kwargs: object) -> None:
             Path(doc.filename).write_bytes(b"%PDF-1.4\n% truncated by reportlab boom")
             raise RuntimeError("reportlab boom")
 
         out = tmp_path / "audit.pdf"
         with (
             patch(
-                "sampling_tool.io.pdf_report.SimpleDocTemplate.build",
+                "sampling_tool.io.pdf_report.BaseDocTemplate.build",
                 autospec=True,
                 side_effect=_boom,
             ),
             pytest.raises(RuntimeError, match="reportlab boom"),
         ):
-            AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=None)).render(
-                engagement, events, out
-            )
-        assert not out.exists()
-        leftovers = list(tmp_path.glob("*.tmp"))
-        assert leftovers == [], f"Kein .tmp-Rest erwartet, gefunden: {leftovers}"
-
-    def test_pdf_report_atomic_no_partial_on_build_error_pdf_briefpapier(
-        self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
-    ) -> None:
-        """S3.2a: der PDF-Briefpapier-Zweig baut den Report zuerst in einen
-        `BytesIO`-Puffer, bevor `atomic_output` überhaupt betreten wird – ein
-        Build-Fehler hinterlässt daher weder eine Zieldatei noch einen
-        `.tmp`-Rest (es wurde nie eine Datei angelegt)."""
-
-        def _boom(doc: SimpleDocTemplate, *args: object, **kwargs: object) -> None:
-            raise RuntimeError("reportlab boom")
-
-        out = tmp_path / "audit.pdf"
-        with (
-            patch(
-                "sampling_tool.io.pdf_report.SimpleDocTemplate.build",
-                autospec=True,
-                side_effect=_boom,
-            ),
-            pytest.raises(RuntimeError, match="reportlab boom"),
-        ):
-            # Default-Briefpapier ist das mitgelieferte PDF-Platzhalter →
-            # PDF-Merge-Zweig.
             AuditTrailPDF().render(engagement, events, out)
         assert not out.exists()
         leftovers = list(tmp_path.glob("*.tmp"))
@@ -183,32 +149,6 @@ class TestAuditTrailPDF:
         assert "Anna Auditorin" in text
         assert "ISAE 3402 Typ II" in text
         assert "Senior Auditor" in text
-
-    def test_briefpapier_layer_wird_gerendert(
-        self,
-        engagement: Engagement,
-        events: list[AuditEvent],
-        briefpapier_png: Path,
-        tmp_path: Path,
-    ) -> None:
-        from sampling_tool.io.briefpapier import BriefpapierConfig
-
-        out_without = tmp_path / "ohne.pdf"
-        out_with = tmp_path / "mit.pdf"
-        # Default-Lookup explizit umgehen, damit das Paket-Platzhalter-PDF
-        # die Größen-Vergleichsprüfung nicht beeinflusst.
-        AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=None)).render(
-            engagement, events, out_without
-        )
-        AuditTrailPDF(briefpapier=briefpapier_png).render(engagement, events, out_with)
-
-        # Briefpapier-Variante muss zumindest ein paar Bytes mehr enthalten
-        # (Bild eingebettet). Genauer ist mit reportlab schwer prüfbar.
-        assert out_with.stat().st_size > out_without.stat().st_size
-
-    def test_briefpapier_datei_muss_existieren(self, tmp_path: Path) -> None:
-        with pytest.raises(FileNotFoundError):
-            AuditTrailPDF(briefpapier=tmp_path / "gibtsnicht.png")
 
     def test_korrekturen_werden_markiert(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
@@ -338,19 +278,18 @@ class TestLandscapeLayout:
         assert sum(_EVENT_TABLE_COL_WIDTHS) <= 257 * mm
 
 
-class TestBdoAddressBlock:
-    """Sprint 33: gewählte BDO-Gesellschaft (fett oben) + Standort-Adresse
-    ersetzen den Platzhalter-Adressblock oben rechts. Gesellschaft und Standort
-    sind frei kombinierbar."""
+class TestBdoAddressInFooter:
+    """Sprint 33 / 101: gewählte BDO-Gesellschaft und Standort stehen klein in der
+    Fußzeile. Gesellschaft und Standort sind frei kombinierbar."""
 
-    def test_adressblock_mit_gesellschaft_und_standort(
+    def test_gesellschaft_und_standort(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
     ) -> None:
         company = company_by_key("austria_gmbh")
         location = location_by_key("wien")
         out = tmp_path / "addr.pdf"
         AuditTrailPDF(company=company, location=location).render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
+        text = "\n".join(page_texts(out))
         assert "BDO Austria GmbH" in text
         assert "Am Belvedere" in text  # Straße
         assert "1100" in text  # PLZ
@@ -360,84 +299,29 @@ class TestBdoAddressBlock:
     def test_freie_kombination_consulting_plus_linz(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
     ) -> None:
-        # Kern der Anforderung: jede Gesellschaft mit jedem Standort kombinierbar.
         company = company_by_key("consulting_gmbh")
         location = location_by_key("linz")
         out = tmp_path / "combo.pdf"
         AuditTrailPDF(company=company, location=location).render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
+        text = "\n".join(page_texts(out))
         assert "BDO Consulting GmbH" in text
         assert "Reuchlinstra" in text  # Straße (Prefix umgeht ß-Extraktions-Edgecase)
-        assert "4020" in text  # PLZ
-        assert "Linz" in text  # Ort
+        assert "4020 Linz" in text
         assert "4200" in text  # Telefon-Suffix (+43 5 70 375 4200)
-
-    def test_adressblock_ersetzt_platzhalter(
-        self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
-    ) -> None:
-        # Default-Briefpapier == Platzhalter-PDF. Mit gewählter Auswahl wird der
-        # Platzhalter NICHT mehr gezeichnet (kein doppelter Kopf).
-        out = tmp_path / "no_placeholder.pdf"
-        AuditTrailPDF(
-            company=company_by_key("consulting_gmbh"),
-            location=location_by_key("linz"),
-        ).render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
-        assert "[BDO Austria GmbH]" not in text
-        assert "Adresse Zeile" not in text
-
-    def test_ohne_auswahl_bleibt_platzhalter(
-        self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
-    ) -> None:
-        # Backward-compatible: ohne company/location bleibt der Platzhalter.
-        out = tmp_path / "placeholder.pdf"
-        AuditTrailPDF().render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
-        assert "[BDO Austria GmbH]" in text
-
-    def test_echtes_briefpapier_unterdrueckt_adressblock(
-        self,
-        engagement: Engagement,
-        events: list[AuditEvent],
-        briefpapier_png: Path,
-        tmp_path: Path,
-    ) -> None:
-        # Echtes (User-)Briefpapier hat eigenen Kopf → Adressblock NICHT zeichnen.
-        out = tmp_path / "real_bp.pdf"
-        AuditTrailPDF(
-            company=company_by_key("consulting_gmbh"),
-            location=location_by_key("linz"),
-            briefpapier=briefpapier_png,
-        ).render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
-        assert "BDO Consulting GmbH" not in text
-
-    def test_draws_address_block_logik(self, briefpapier_png: Path) -> None:
-        company = company_by_key("consulting_gmbh")
-        location = location_by_key("linz")
-        # Platzhalter aktiv + Auswahl → Adressblock zeichnen, Hintergrund weglassen.
-        pdf_placeholder = AuditTrailPDF(company=company, location=location)
-        assert pdf_placeholder._draws_address_block() is True
-        assert pdf_placeholder._resolve_background() is None
-        # Echtes Briefpapier → kein Adressblock, Hintergrund bleibt.
-        pdf_real = AuditTrailPDF(company=company, location=location, briefpapier=briefpapier_png)
-        assert pdf_real._draws_address_block() is False
-        assert pdf_real._resolve_background() == briefpapier_png
-        # Keine Auswahl → kein Adressblock.
-        assert AuditTrailPDF()._draws_address_block() is False
 
     def test_leere_adressfelder_werden_ausgelassen(
         self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
     ) -> None:
-        # Lustenau hat keine Straße hinterlegt → keine leere Zeile, Ort/Tel bleiben.
+        # Lustenau hat keine Straße hinterlegt → kein leeres Stück, Ort/Tel bleiben.
         out = tmp_path / "lustenau.pdf"
         AuditTrailPDF(
             company=company_by_key("austria_gmbh"),
             location=location_by_key("lustenau"),
         ).render(engagement, events, out)
-        text = "\n".join(p.extract_text() for p in PdfReader(str(out)).pages)
-        assert "Lustenau" in text
-        assert "6890" in text
+        text = "\n".join(page_texts(out))
+        assert "6890 Lustenau" in text
+        assert "· ·" not in text
+        assert ", 6890" not in text
 
     def test_zweimaliges_rendern_liefert_identischen_text(
         self,
@@ -446,10 +330,8 @@ class TestBdoAddressBlock:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # Determinismus-Schutz: gleiche Inputs (engagement/events/company/location)
-        # ⇒ identischer extrahierter Text. Footer-Zeitstempel wird gepinnt, weil
-        # er von der Uhrzeit (nicht den Inputs) abhängt – Byte-Identität des Files
-        # ist deshalb ohnehin nicht garantiert (siehe Sprint-Plan §4).
+        # Determinismus-Schutz: gleiche Inputs ⇒ identischer extrahierter Text.
+        # Der Footer-Zeitstempel wird gepinnt, weil er von der Uhrzeit abhängt.
         from datetime import datetime as _dt
         from types import SimpleNamespace
 
@@ -463,10 +345,8 @@ class TestBdoAddressBlock:
         out2 = tmp_path / "det2.pdf"
         AuditTrailPDF(company=company, location=location).render(engagement, events, out1)
         AuditTrailPDF(company=company, location=location).render(engagement, events, out2)
-        text1 = "\n".join(p.extract_text() for p in PdfReader(str(out1)).pages)
-        text2 = "\n".join(p.extract_text() for p in PdfReader(str(out2)).pages)
-        assert text1 == text2
-        assert "BDO Consulting GmbH" in text1
+        assert page_texts(out1) == page_texts(out2)
+        assert "BDO Consulting GmbH" in page_texts(out1)[0]
 
 
 class TestEventTableChunking:
@@ -683,112 +563,6 @@ class TestPdfPerformanceSmoke:
         assert elapsed < 3.0, f"PDF-Render für 1000 Events brauchte {elapsed:.2f}s"
 
 
-# ---------------------------------------------------------------------------
-# Sprint 53 / S3.2a: PDF-Briefpapier via pypdf-Post-Merge
-# ---------------------------------------------------------------------------
-
-
-class TestPdfBriefpapierMerge:
-    """S3.2a: PDF-Briefpapier wird nicht mehr über pdfrw/`canvas.doForm` im
-    `onPage`-Hook gezeichnet, sondern nach dem Bauen des Reports per pypdf
-    als vollflächiger, skalierter Hintergrund unter jede Seite gemerged.
-    Bisher ungetesteter Erfolgspfad – der Default ist ein PDF-Platzhalter
-    (`config.DEFAULT_BRIEFPAPIER`), also der Normalfall, kein Edge-Case."""
-
-    def test_pdf_briefpapier_pdf_is_merged(
-        self, engagement: Engagement, events: list[AuditEvent], tmp_path: Path
-    ) -> None:
-        out = tmp_path / "mit_pdf_briefpapier.pdf"
-        # Kein company/location gesetzt → aktives Briefpapier ist das
-        # mitgelieferte PDF-Platzhalter (config.DEFAULT_BRIEFPAPIER).
-        AuditTrailPDF().render(engagement, events, out)
-
-        reader = PdfReader(str(out))
-        for page in reader.pages:
-            page_text = page.extract_text()
-            assert "Platzhalter-Briefpapier" in page_text, (
-                "Briefpapier-Marker fehlt auf mindestens einer Seite"
-            )
-        full_text = "\n".join(p.extract_text() for p in reader.pages)
-        assert "ACME GmbH" in full_text  # Report-Inhalt bleibt erhalten
-
-    def test_pdf_briefpapier_merged_on_every_page_of_multipage_report(
-        self, engagement: Engagement, tmp_path: Path
-    ) -> None:
-        many = [
-            _evt("sampling", seconds=i, sample_size=i + 1, seed=i, evt_id=i) for i in range(120)
-        ]
-        out = tmp_path / "mehrseitig_mit_briefpapier.pdf"
-        AuditTrailPDF().render(engagement, many, out)
-
-        reader = PdfReader(str(out))
-        assert len(reader.pages) >= 2
-        for page in reader.pages:
-            assert "Platzhalter-Briefpapier" in page.extract_text()
-
-
-# ---------------------------------------------------------------------------
-# Sprint 47 / N-010: Briefpapier-Parsefehler dürfen den Export nicht crashen
-# ---------------------------------------------------------------------------
-
-
-class TestBriefpapierRobustness:
-    """N-010: ein korruptes Briefpapier lässt den Export weiterlaufen –
-    WARN-Log + Report ohne Briefpapier-Layer statt ungefangener Exception."""
-
-    def test_corrupt_briefpapier_pdf_does_not_crash_export(
-        self,
-        engagement: Engagement,
-        events: list[AuditEvent],
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        from sampling_tool.io.briefpapier import BriefpapierConfig
-
-        corrupt_pdf = tmp_path / "corrupt.pdf"
-        corrupt_pdf.write_bytes(b"%PDF-1.4\nnot a real xref table, just garbage\n")
-
-        out = tmp_path / "export.pdf"
-        with caplog.at_level("WARNING", logger="sampling_tool.io.pdf_report"):
-            result = AuditTrailPDF(
-                briefpapier=BriefpapierConfig(background_image=corrupt_pdf)
-            ).render(engagement, events, out)
-
-        assert result == out
-        assert out.exists()
-        assert out.stat().st_size > 0
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert any("konnte nicht eingebettet werden" in r.message for r in warnings), (
-            f"Erwartete WARNING zum Briefpapier, gefangen: {[r.message for r in warnings]}"
-        )
-
-    def test_corrupt_image_briefpapier_does_not_crash_export(
-        self,
-        engagement: Engagement,
-        events: list[AuditEvent],
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        from sampling_tool.io.briefpapier import BriefpapierConfig
-
-        corrupt_png = tmp_path / "corrupt.png"
-        corrupt_png.write_bytes(b"this is not a real png file at all")
-
-        out = tmp_path / "export.pdf"
-        with caplog.at_level("WARNING", logger="sampling_tool.io.pdf_report"):
-            result = AuditTrailPDF(
-                briefpapier=BriefpapierConfig(background_image=corrupt_png)
-            ).render(engagement, events, out)
-
-        assert result == out
-        assert out.exists()
-        assert out.stat().st_size > 0
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert any("konnte nicht eingebettet werden" in r.message for r in warnings), (
-            f"Erwartete WARNING zum Briefpapier, gefangen: {[r.message for r in warnings]}"
-        )
-
-
 class TestPdfSpeaksGerman:
     """Sprint 83 / D: Aktion, Details und Statistik zeigen deutsche Labels –
     keine englischen Rohschlüssel, keine Python-Listen."""
@@ -853,10 +627,221 @@ class TestEventTableLayoutSprint89:
             details={"filter_field": "Text", "filter_value": "ANFANG " + "wort " * 2500},
         )
         out = tmp_path / "tall.pdf"
-        AuditTrailPDF(briefpapier=None).render(
-            engagement, [*small, tall], out, include_statistics=False
-        )
+        AuditTrailPDF().render(engagement, [*small, tall], out, include_statistics=False)
         pages = [p.extract_text() for p in PdfReader(str(out)).pages]
         assert len(pages) >= 2
         assert "ANFANG" in pages[0]
         assert "Zeitstempel" in pages[1]
+
+
+# ---------------------------------------------------------------------------
+# Sprint 101: fester BDO-Briefkopf
+# ---------------------------------------------------------------------------
+
+_MUSTER: Engagement = Engagement(
+    auditor_name="Max Mustermann",
+    client_name="Muster GmbH",
+    auditor_position="Senior Manager",
+    audit_type="ISAE 3402 Typ II",
+    id=1,
+)
+_MIN_LOGO_GAP: float = 4 * mm
+_FOOTER_Y_MAX: float = 20 * mm
+
+
+def _three_page_events() -> list[AuditEvent]:
+    """Rund 80 Ereignisse – drei Seiten mit Statistik-Block."""
+    types = ["import", EVENT_TYPE_SAMPLING, "export", "reset", "undo"]
+    return [
+        _evt(
+            types[i % len(types)],
+            seconds=i * 60,
+            sample_size=25 if i % len(types) == 1 else None,
+            seed=4711 if i % len(types) == 1 else None,
+            evt_id=i + 1,
+        )
+        for i in range(80)
+    ]
+
+
+def _render(
+    tmp_path: Path,
+    events: list[AuditEvent],
+    *,
+    company: BdoCompany | None = None,
+    location: BdoLocation | None = None,
+    name: str = "briefkopf.pdf",
+) -> Path:
+    out = tmp_path / name
+    AuditTrailPDF(company=company, location=location).render(_MUSTER, events, out)
+    return out
+
+
+_LONG_COMPANY = BdoCompany(
+    key="lang",
+    name="Muster Wirtschaftsprüfungs- und Steuerberatungsgesellschaft mit beschränkter "
+    "Haftung & Co. Kommanditgesellschaft für Prüfungsdienstleistungen",
+)
+_LONG_LOCATION = BdoLocation(
+    key="lang",
+    display_name="Musterstadt",
+    bundesland="Musterland",
+    street="Quartier Musterplatz 4 – Am Musterpark 12, Eingang Musterhauptstraße 4711",
+    postal_code="1234",
+    city="Musterstadt an der Musterache",
+    phone="+43 1 234 567 890",
+    email="pruefungsdienstleistungen.musterstadt@example.com",
+)
+
+
+class TestBdoLetterhead:
+    def test_kopf_auf_seite_eins(self, tmp_path: Path) -> None:
+        sampling_ts = _evt(EVENT_TYPE_SAMPLING).timestamp
+        out = _render(tmp_path, [_evt("import"), _evt(EVENT_TYPE_SAMPLING, seconds=5)])
+        first = normalized(page_texts(out)[0])
+        for expected in (
+            "Bearbeiter",
+            "Max Mustermann, Senior Manager",
+            "Kunde",
+            "Muster GmbH",
+            "Prüfungstyp",
+            "ISAE 3402 Typ II",
+            normalized(INTRO_SINGLE.format(date=format_event_date(sampling_ts))),
+        ):
+            assert expected in first, expected
+
+    def test_satz_nennt_den_zeitraum(self, tmp_path: Path) -> None:
+        early = _evt(EVENT_TYPE_SAMPLING)
+        late = _evt(EVENT_TYPE_SAMPLING, seconds=5 * 86_400)
+        out = _render(tmp_path, [late, early])
+        expected = INTRO_RANGE.format(
+            first=format_event_date(early.timestamp), last=format_event_date(late.timestamp)
+        )
+        assert normalized(expected) in normalized(page_texts(out)[0])
+
+    def test_ohne_ziehung_kein_satz(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, [_evt("import"), _evt("export", seconds=1)])
+        first = page_texts(out)[0]
+        assert "gezogen" not in first
+        assert "Bearbeiter" in first
+
+    def test_jede_seite_traegt_genau_ein_bild(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, _three_page_events())
+        reader = PdfReader(str(out))
+        assert len(reader.pages) >= 3
+        assert [len(page.images) for page in reader.pages] == [1] * len(reader.pages)
+        boxes = image_boxes(out)
+        assert [box.page for box in boxes] == list(range(1, len(reader.pages) + 1))
+        for box in boxes:
+            assert box.width == pytest.approx(LOGO_WIDTH_MM * mm, abs=0.1)
+
+    def test_kein_titel_audittrail_im_seiteninhalt(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, _three_page_events())
+        for text in page_texts(out):
+            assert "AuditTrail" not in text
+
+    def test_pdf_titel_bleibt_in_den_metadaten(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, [_evt("import")])
+        metadata = PdfReader(str(out)).metadata
+        assert metadata is not None
+        assert metadata.title == "AuditTrail – Muster GmbH"
+
+    def test_logo_auf_seite_eins_oben_links(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, [_evt("import")])
+        (box,) = [b for b in image_boxes(out) if b.page == 1]
+        assert box.x == pytest.approx(20 * mm, abs=0.5)
+        heads = [f for f in fragments(out) if f.page == 1 and f.text == "Zeitstempel"]
+        assert heads
+        assert box.y > heads[0].y
+
+
+class TestLetterheadGeometry:
+    def test_logo_auf_folgeseiten_ueber_dem_rahmen(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, _three_page_events())
+        later = _new_doc(str(tmp_path / "unbenutzt.pdf"), _MUSTER, None).pageTemplates[1]
+        assert later.id == "later"
+        frame = later.frames[0]
+        frame_top = frame._y1 + frame._height
+        boxes = [b for b in image_boxes(out) if b.page >= 2]
+        assert len(boxes) >= 2
+        heads = {f.page: f for f in fragments(out) if f.text == "Zeitstempel" and "Bold" in f.font}
+        # Der Rahmen begrenzt jeden Inhalt; der wiederholte Tabellenkopf belegt es
+        # am gezeichneten Text (die letzte Seite kann nur Statistiken tragen).
+        assert any(box.page in heads for box in boxes)
+        for box in boxes:
+            assert box.x == pytest.approx(20 * mm, abs=0.5)
+            assert box.y - frame_top >= _MIN_LOGO_GAP, (box.page, box.y - frame_top)
+            if box.page in heads:
+                head = heads[box.page]
+                assert box.y - (head.y + head.size) >= _MIN_LOGO_GAP
+
+    def test_logo_innerhalb_des_blatts(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, _three_page_events())
+        page_height = float(PdfReader(str(out)).pages[0].mediabox.height)
+        for box in image_boxes(out):
+            assert box.top <= page_height - 5 * mm
+
+    def test_lange_adresse_ueberlappt_den_rechten_fusstext_nicht(self, tmp_path: Path) -> None:
+        out = _render(
+            tmp_path, _three_page_events(), company=_LONG_COMPANY, location=_LONG_LOCATION
+        )
+        pages = len(PdfReader(str(out)).pages)
+        for page in range(1, pages + 1):
+            footer = sorted(
+                (f for f in fragments(out) if f.page == page and f.y < _FOOTER_Y_MAX),
+                key=lambda f: f.x,
+            )
+            assert len(footer) == 2, [f.text for f in footer]
+            left, right = footer
+            assert left.text.startswith("Muster Wirtschaftsprüfungs")
+            assert left.text.endswith("…")
+            assert right.text.startswith("Generiert am")
+            assert left.x == pytest.approx(20 * mm, abs=0.5)
+            assert left.right + 1 <= right.x
+            assert left.size == pytest.approx(7)
+            assert right.size == pytest.approx(8)
+
+
+class TestFooterAddressInPdf:
+    def test_adresse_auf_jeder_seite(self, tmp_path: Path) -> None:
+        company = company_by_key("consulting_gmbh")
+        location = location_by_key("linz")
+        expected = format_footer_address(company, location)
+        assert expected is not None
+        out = _render(tmp_path, _three_page_events(), company=company, location=location)
+        texts = page_texts(out)
+        assert len(texts) >= 3
+        for text in texts:
+            assert expected in text
+
+    def test_ohne_auswahl_keine_adresszeile(self, tmp_path: Path) -> None:
+        out = _render(tmp_path, _three_page_events())
+        for page in range(1, len(PdfReader(str(out)).pages) + 1):
+            footer = [f for f in fragments(out) if f.page == page and f.y < _FOOTER_Y_MAX]
+            assert [f.text.split(" am ")[0] for f in footer] == ["Generiert"]
+        text = "\n".join(page_texts(out))
+        assert "BDO" not in text
+        assert "Tel " not in text
+
+
+class TestMissingLogoFailsLoud:
+    def test_fehlendes_logo_bricht_ab_ohne_ausgabedatei(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(config, "BDO_LOGO", tmp_path / "fehlt" / "bdo_logo.png")
+        target_dir = tmp_path / "export"
+        with pytest.raises(LetterheadError) as info:
+            AuditTrailPDF().render(_MUSTER, [_evt("import")], target_dir / "audit.pdf")
+        assert str(info.value) == LOGO_MISSING_MESSAGE
+        assert not target_dir.exists() or list(target_dir.iterdir()) == []
+
+    def test_unlesbares_logo_bricht_ab(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        broken = tmp_path / "bdo_logo.png"
+        broken.write_bytes(b"\x89PNG kaputt")
+        monkeypatch.setattr(config, "BDO_LOGO", broken)
+        out = tmp_path / "export" / "audit.pdf"
+        with pytest.raises(LetterheadError, match="neu installieren"):
+            AuditTrailPDF().render(_MUSTER, [_evt("import")], out)
+        assert not out.exists()

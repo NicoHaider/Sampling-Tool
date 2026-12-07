@@ -231,7 +231,7 @@ class TestFilterDisplayAllPaths:
         assert expected in text
         assert f"Filter: {expected}" in text
 
-        pdf = AuditTrailPDF(briefpapier=None).render(project.engagement, events, tmp_path / "a.pdf")
+        pdf = AuditTrailPDF().render(project.engagement, events, tmp_path / "a.pdf")
         assert f"Filter: {expected}" in _pdf_text(pdf)
 
 

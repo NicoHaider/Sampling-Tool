@@ -286,7 +286,6 @@ class ExportController:
             engagement=s.engagement,
             events=filtered,
             output_path=target.path,
-            briefpapier=briefpapier if result.use_briefpapier else None,
             include_statistics=result.include_statistics,
             company=company_by_key(result.company_key),
             location=location_by_key(result.location_key),

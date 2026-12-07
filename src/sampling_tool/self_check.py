@@ -263,9 +263,7 @@ def _check_reports(tmp: Path) -> str:
     sie nicht mehr, der Start-Smoke sähe ein fehlendes also nicht."""
     import jinja2
 
-    from sampling_tool.config import DEFAULT_BRIEFPAPIER
     from sampling_tool.core.models import Engagement
-    from sampling_tool.io.briefpapier import BriefpapierConfig
     from sampling_tool.io.exporter import ExcelExporter
     from sampling_tool.io.html_report import HtmlReportGenerator
     from sampling_tool.io.multi_report_exporter import MultiSheetReportExporter
@@ -278,9 +276,7 @@ def _check_reports(tmp: Path) -> str:
     xlsx = MultiSheetReportExporter().export(engagement, [], [], [], tmp / "bericht.xlsx")
     if not xlsx.read_bytes().startswith(b"PK"):
         raise RuntimeError("Excel-Bericht ist keine xlsx-Datei")
-    pdf = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=DEFAULT_BRIEFPAPIER)).render(
-        engagement, [], tmp / "audit.pdf"
-    )
+    pdf = AuditTrailPDF().render(engagement, [], tmp / "audit.pdf")
     if not pdf.read_bytes().startswith(b"%PDF"):
         raise RuntimeError("AuditTrail-PDF ist kein PDF")
     name = ExcelExporter.build_filename("selbsttest", "1")

@@ -19,7 +19,7 @@ from sampling_tool.io.briefpapier import (
     is_portrait_briefpapier,
     validate_briefpapier,
 )
-from tests._briefpapier_files import ENCRYPTED_PDF_TEXT, encrypted_pdf, pdf_of_size
+from tests._briefpapier_files import encrypted_pdf, pdf_of_size
 
 pytestmark = pytest.mark.integration
 
@@ -354,25 +354,14 @@ class TestProtectedPdf:
 
         assert str(info.value) == _PROTECTED_MESSAGE.format(name="geschuetzt.pdf")
 
-    def test_nur_bearbeitungssperre_bleibt_gueltig_und_wird_eingebettet(
-        self, tmp_path: Path
-    ) -> None:
+    def test_nur_bearbeitungssperre_bleibt_gueltig(self, tmp_path: Path) -> None:
+        # Sprint 101: das AuditTrail-PDF bettet kein Briefpapier mehr ein; dieses
+        # Modul entfällt im nächsten Schritt ganz.
         from pypdf import PdfReader
-
-        from sampling_tool.core.models import Engagement
-        from sampling_tool.io.pdf_report import AuditTrailPDF
 
         pdf = encrypted_pdf(tmp_path / "gesperrt.pdf", user_password="")
         assert PdfReader(str(pdf)).is_encrypted
-
         validate_briefpapier(pdf)  # darf nicht werfen
-
-        engagement = Engagement(auditor_name="Prüferin", client_name="Mandant GmbH", id=1)
-        out = AuditTrailPDF(briefpapier=BriefpapierConfig(background_image=pdf)).render(
-            engagement, [], tmp_path / "audit.pdf"
-        )
-        text = PdfReader(str(out)).pages[0].extract_text()
-        assert ENCRYPTED_PDF_TEXT in text, "Briefpapier liegt nicht im Hintergrund"
 
     def test_fehlende_entschluesselungs_komponente_ergibt_dieselbe_meldung(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

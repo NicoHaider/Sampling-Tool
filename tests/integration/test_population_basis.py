@@ -155,7 +155,7 @@ class TestPdfSampleColumn:
 
         from sampling_tool.io.pdf_report import AuditTrailPDF
 
-        out = AuditTrailPDF(briefpapier=None).render(
+        out = AuditTrailPDF().render(
             engagement, [_sampling_event(1, 500, _OLD_DETAILS)], tmp_path / "a.pdf"
         )
         text = " ".join(" ".join(p.extract_text().split()) for p in PdfReader(str(out)).pages)

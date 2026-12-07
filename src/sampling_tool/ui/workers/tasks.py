@@ -12,7 +12,7 @@ erlaubt parallele Reader (Main-Thread) + 1 Writer (Worker).
 
 Die Export-Module (`io.exporter`, `io.html_report`, `io.multi_report_exporter`,
 `io.pdf_report`) werden erst in `run()` importiert (Sprint 99): dieses Modul
-lädt beim App-Start, openpyxl, jinja2, reportlab und pypdf braucht erst der
+lädt beim App-Start, openpyxl, jinja2 und reportlab braucht erst der
 jeweilige Export.
 """
 
@@ -50,7 +50,6 @@ if TYPE_CHECKING:
         SampleResult,
     )
     from sampling_tool.io.bdo_locations import BdoCompany, BdoLocation
-    from sampling_tool.io.briefpapier import BriefpapierConfig
     from sampling_tool.ui.workers.task_worker import ProgressReporter
 
 
@@ -352,9 +351,8 @@ class AuditPdfExportTask:
     engagement: Engagement
     events: list[AuditEvent]
     output_path: Path
-    briefpapier: BriefpapierConfig | None
     include_statistics: bool
-    # Sprint 33 – gewählte BDO-Gesellschaft + Standort für den Adressblock.
+    # Sprint 33 – gewählte BDO-Gesellschaft + Standort für die Fußzeile.
     location: BdoLocation | None = None
     company: BdoCompany | None = None
 
@@ -366,11 +364,7 @@ class AuditPdfExportTask:
         # reportlab hat keinen Mid-Render-Cancel-Point. Wir prüfen nur
         # vor + nach dem Render. PDFs bei realistischen AuditTrail-Größen
         # (< 20k Events) sind seit Sprint 10.4 in < 2 s gerendert.
-        AuditTrailPDF(
-            briefpapier=self.briefpapier,
-            location=self.location,
-            company=self.company,
-        ).render(
+        AuditTrailPDF(location=self.location, company=self.company).render(
             self.engagement,
             self.events,
             self.output_path,
