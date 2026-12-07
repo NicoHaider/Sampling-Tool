@@ -83,14 +83,10 @@ hiddenimports = [
     "reportlab.pdfbase._fontdata_widths_courierboldoblique",
     "reportlab.pdfbase._fontdata_widths_symbol",
     "reportlab.pdfbase._fontdata_widths_zapfdingbats",
-    # pypdf: PDF-Briefpapier-Post-Merge (pdf_report._merge_briefpapier_pdf)
-    # + Probeparse (briefpapier.validate_briefpapier). Seit Sprint 53
-    # Runtime-Dependency (die vorherige PDF-Library ist komplett entfernt).
-    "pypdf",
-    # Pillow: Briefpapier-Prüfung (briefpapier._validate_image_parseable) und
-    # PNG/JPG-Briefpapier im PDF-Report. Seit Sprint 95 explizit – vorher kam
-    # Pillow nur transitiv über matplotlib/reportlab ins Paket. Die beiden
-    # Plugins für die erlaubten Bildformate (Briefpapier: PNG, JPG) mit dazu.
+    # Pillow: reportlab liest damit das BDO-Logo (PNG mit Transparenz) im
+    # Briefkopf des AuditTrail-PDFs (Sprint 101). Seit Sprint 95 explizit –
+    # vorher kam Pillow nur transitiv über matplotlib/reportlab ins Paket. Die
+    # Plugins für PNG und JPEG mit dazu (Logo, Charts, Excel-Bild).
     "PIL",
     "PIL.Image",
     "PIL.PngImagePlugin",
@@ -118,7 +114,7 @@ BUNDLE_EXCLUDED_MODULES = [
     "ssl",
     "_ssl",
     "_hashlib",
-    # Pillow: gebraucht werden PNG und JPEG (Briefpapier, Charts, Excel-Bild).
+    # Pillow: gebraucht werden PNG und JPEG (BDO-Logo, Charts, Excel-Bild).
     "PIL._avif",  # 3,1 MB mit libavif
     "PIL._webp",  # 0,9 MB mit libwebp*, libsharpyuv
     "PIL._imagingcms",  # 0,5 MB mit liblcms2; ICC-Umrechnung nutzt niemand
@@ -165,7 +161,8 @@ BUNDLE_DROP_PATTERNS = (
     (
         r"(^|/)(QtPdf|QtNetwork)(\.framework/|$)",
         "QtPdf und QtNetwork (Mac, auch als Verweis an der Paketwurzel): QtPdf brauchte nur "
-        "das qpdf-Plugin für den Hochformat-Hinweis, der seit Sprint 100 Pillow/pypdf nutzt. "
+        "das qpdf-Plugin für den Hochformat-Hinweis (Sprint 100 auf Pillow umgestellt, "
+        "Sprint 101 entfernt). "
         "Gegen QtNetwork linken laut otool -L nur QtPdf und das TUIO-Plugin. 8,6 MB.",
     ),
     (
