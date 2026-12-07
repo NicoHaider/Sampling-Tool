@@ -76,21 +76,23 @@ Das Migrations-System nutzt die `schema_version`-Tabelle und führt nur
 ausstehende `persistence/migrations/NNN_*.sql`-Files aus. Rückwärts-
 Migrations gibt es bewusst nicht.
 
-## Wie Briefpapier ausgetauscht wird
+## BDO-Logo im AuditTrail-PDF
 
-Drei Optionen, in Prioritäts-Reihenfolge:
+Das AuditTrail-PDF trägt einen festen BDO-Briefkopf: Logo oben links, in der
+Mitte ein Satz zur Ziehung, rechts Bearbeiter, Kunde und Prüfungstyp.
+Gesellschaft und Standort (Auswahl im Export-Dialog, Vorbelegung in den
+Einstellungen) stehen klein in der Fußzeile. Ein eigenes Briefpapier über einen
+Dateipfad gibt es seit Sprint 101 nicht mehr; alte Einstellungen dazu werden
+beim nächsten Speichern entfernt, ein früher abgelegter Ordner `briefpapier/`
+im Benutzerverzeichnis bleibt unangetastet und wird nicht mehr gelesen.
 
-1. **Per Settings-Dialog** (empfohlen): User wählt eine eigene Datei und
-   speichert. Pfad landet im `QSettings` als `custom_briefpapier_path`.
-2. **User-Override im Filesystem**: BDO-Briefpapier unter
-   `~/Documents/BDO Audit Sampling/briefpapier/bdo_letterhead.{png,jpg,jpeg,pdf}`
-   ablegen. Wird automatisch erkannt.
-3. **Paket-Default ersetzen**: die mitgelieferte Datei
-   `resources/briefpapier/bdo_placeholder.pdf` direkt austauschen. Sinnvoll
-   für Roll-Out an alle Auditoren.
-
-Unterstützte Formate: PNG, JPG/JPEG, PDF (PDF nur einseitig; mehrseitige
-PDFs werden nicht überlagert).
+Das Logo liegt im Paket unter `resources/branding/bdo_logo.png`. Eine höher
+aufgelöste Fassung (PNG mit Transparenz) ersetzt die Datei unter demselben
+Namen; danach neu bauen (`python scripts/build_app.py`). Die Druckbreite ist
+fest 34 mm, die Höhe folgt dem Seitenverhältnis der Datei. Fehlt die Datei im
+Paket, meldet der Selbsttest (`--self-check`, Check `letterhead`) einen Fehler,
+und der PDF-Export bricht mit einer Meldung ab, statt ein PDF ohne Logo zu
+schreiben.
 
 ## Altes Engagement wiederherstellen
 

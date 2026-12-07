@@ -166,8 +166,7 @@ def unreadable_excel_reason(path: Path, exc: Exception) -> str:
 
     Tritt auch nach bestandenem `preflight_file` auf (TOCTOU): `_check_zip_container`
     hat sein `ZipFile`-Handle geschlossen, bevor calamine die Datei im Worker
-    erneut öffnet – dazwischen kann sie verschwinden/gesperrt werden (analog
-    `briefpapier.py`).
+    erneut öffnet – dazwischen kann sie verschwinden/gesperrt werden.
     """
     return f"Excel-Datei konnte nicht gelesen werden: {path.resolve().name} ({exc})."
 

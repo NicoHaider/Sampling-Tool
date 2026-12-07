@@ -291,29 +291,6 @@ LEGACY_ENGAGEMENTS_DIR: Final[Path] = Path.home() / "Documents" / "BDO Audit Sam
 # ersetzen; die Druckhöhe folgt dem Seitenverhältnis der Datei.
 BDO_LOGO: Final[Path] = shared_resource("branding/bdo_logo.png")
 
-# Ablage für ein optionales Briefpapier (PNG/JPG/PDF), das beim Generieren
-# von PDF-Reports als Hintergrund eingelegt wird. User-Override für das
-# echte BDO-Briefpapier; wenn dort nichts liegt, fällt die App auf das in
-# `DEFAULT_BRIEFPAPIER` mitgelieferte Platzhalter-PDF zurück (Sprint 7).
-# Bleibt am bisherigen Ort (nur gelesen, kein SQLite) – ein dort abgelegtes
-# Briefpapier wirkt nach Sprint 89 unverändert.
-BRIEFPAPIER_DIR: Final[Path] = LEGACY_ENGAGEMENTS_DIR / "briefpapier"
-BRIEFPAPIER_DEFAULT_NAME: Final[str] = "bdo_letterhead"
-
-# Paket-Default: das Platzhalter-Briefpapier wird mit dem Build ausgeliefert
-# (Projekt-Root `resources/briefpapier/`, im PyInstaller-Bundle unter
-# `sys._MEIPASS/resources/briefpapier/`). Es wird genau dann genutzt, wenn kein
-# User-Override unter `BRIEFPAPIER_DIR` liegt. Sobald das echte BDO-Briefpapier
-# verfügbar ist, kann diese Datei ohne Code-Änderung ausgetauscht werden.
-DEFAULT_BRIEFPAPIER: Final[Path] = shared_resource("briefpapier/bdo_placeholder.pdf")
-
-# Briefpapier-Limits (Sprint 47 / N-010, S-003-Teil): Briefpapier bleibt
-# optional, diese Werte sind ein Fail-Fast-Netz gegen kaputte/exotische
-# Dateien bei der Auswahl – bewusst großzügig, damit reale BDO-Briefpapiere
-# nie ausgebremst werden.
-BRIEFPAPIER_MAX_BYTES: Final[int] = 50 * 1024 * 1024  # 50 MB
-BRIEFPAPIER_MAX_IMAGE_PIXELS: Final[int] = 50_000_000  # ~50 MP
-
 # Import-Ressourcengrenzen (Sprint 48 / S2.3b, S-003): Massendaten sind
 # Kernfunktion – deshalb zwei Stufen statt eines starren Limits. WARN_*
 # zeigt dem Auditor einen Confirm-Dialog (übergehbar für legitime große

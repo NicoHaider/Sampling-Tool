@@ -27,10 +27,8 @@ pytestmark = pytest.mark.unit
 
 _EXPECTED_CHECKS = (
     "pillow",
-    "briefpapier",
-    "briefpapier_format",
-    "pypdf",
     "reportlab",
+    "letterhead",
     "matplotlib",
     "xlsx",
     "reports",
@@ -68,8 +66,9 @@ class TestSelfCheck:
         assert report.ok is False
         assert by_name["pillow"].ok is False
         assert "PIL" in by_name["pillow"].detail
-        assert by_name["briefpapier"].ok is False
-        assert "Pillow" in by_name["briefpapier"].detail
+        # reportlab liest das PNG-Logo über Pillow – ohne Pillow kein Briefkopf.
+        assert by_name["letterhead"].ok is False
+        assert "PIL" in by_name["letterhead"].detail
 
     def test_rng_constant_matches_golden_vector(self) -> None:
         assert GOLDEN_SIMPLE[RNG_SEED] == RNG_EXPECTED
@@ -103,13 +102,13 @@ class TestRunEntry:
     def test_red_check_returns_one_and_still_writes_report(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setitem(sys.modules, "pypdf", None)
+        monkeypatch.setitem(sys.modules, "python_calamine", None)
         report = tmp_path / "self_check.json"
 
         assert self_check.run_entry(report) == 1
 
         checks = json.loads(report.read_text(encoding="utf-8"))["checks"]
-        assert "pypdf" in [c["name"] for c in checks if not c["ok"]]
+        assert "xlsx" in [c["name"] for c in checks if not c["ok"]]
         assert "FAILED" in capsys.readouterr().out
 
     def test_unwritable_report_returns_two(self, tmp_path: Path) -> None:
@@ -343,17 +342,33 @@ class TestShippedFontlistUsed:
         assert seen["env_at_install"] == seen["env_at_run"] == str(installed_into)
 
 
-class TestBriefpapierFormatCheck:
-    """Sprint 100: der Hochformat-Hinweis braucht Pillow und pypdf im Paket."""
+class TestLetterheadCheck:
+    """Sprint 101: das BDO-Logo muss im Paket liegen, sonst ist der Selbsttest rot."""
 
-    def test_gruen_mit_beiden_komponenten(self, tmp_path: Path) -> None:
-        detail = self_check._check_briefpapier_format(tmp_path)
-        assert "Hochformat" in detail
+    def test_gruen_mit_mitgeliefertem_logo(self, tmp_path: Path) -> None:
+        from PIL import Image
 
-    @pytest.mark.parametrize("module", ["PIL", "pypdf"])
-    def test_rot_ohne_komponente(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: str
+        from sampling_tool import config
+
+        with Image.open(config.BDO_LOGO) as img:
+            width, height = img.size
+        detail = self_check._check_letterhead(tmp_path)
+        assert f"{width} × {height} px" in detail
+        assert (tmp_path / "briefkopf.pdf").read_bytes().startswith(b"%PDF")
+
+    def test_rot_ohne_logo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from sampling_tool import config
+
+        monkeypatch.setattr(config, "BDO_LOGO", tmp_path / "fehlt.png")
+        with pytest.raises(RuntimeError, match="BDO-Logo fehlt"):
+            self_check._check_letterhead(tmp_path)
+
+    def test_rot_im_gesamtlauf_ohne_logo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setitem(sys.modules, module, None)
-        with pytest.raises(RuntimeError, match="nicht erkannt"):
-            self_check._check_briefpapier_format(tmp_path)
+        from sampling_tool import config
+
+        monkeypatch.setattr(config, "BDO_LOGO", tmp_path / "fehlt.png")
+        by_name = {c.name: c for c in run_self_check().checks}
+        assert by_name["letterhead"].ok is False
+        assert str(config.BDO_LOGO) in by_name["letterhead"].detail
