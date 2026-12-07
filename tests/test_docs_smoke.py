@@ -7,7 +7,7 @@ auseinanderlaufen (Backlog D-001):
   aus der `pyproject.toml` (dynamisch) und `sampling_tool.spec` (Import)
   ableiten – kein dreifaches Literal.
 * In `docs/*.md` per Backtick referenzierte, repo-relative Dateipfade
-  existieren wirklich (fängt u. a. den früher falschen Briefpapier-Pfad).
+  existieren wirklich (fängt u. a. Verweise auf gelöschte Dateien).
 * Interne Markdown-Links (`[text](ziel)`) in `README.md`, `CHANGELOG.md` und
   `docs/adr/*.md` zeigen auf existierende Dateien/Verzeichnisse (Sprint 62 /
   D.6b) – URLs und reine Anker (`#…`) werden übersprungen.
