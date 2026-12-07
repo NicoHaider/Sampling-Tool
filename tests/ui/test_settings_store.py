@@ -10,6 +10,7 @@ from PyQt6.QtCore import QSettings
 
 from sampling_tool.config import APP_NAME, APP_ORG
 from sampling_tool.ui.settings_store import (
+    _LEGACY_BRIEFPAPIER_KEYS,
     DEFAULT_LOG_LEVEL,
     DEFAULT_OPEN_SNAPSHOTS_KEEP,
     DEFAULT_UNDO_DEPTH,
@@ -51,9 +52,7 @@ class TestDefaults:
         assert d.undo_depth == DEFAULT_UNDO_DEPTH
         assert d.log_level == DEFAULT_LOG_LEVEL
         assert d.reset_keeps_filter is False
-        assert d.default_include_briefpapier is True
         assert d.default_include_statistics is True
-        assert d.custom_briefpapier_path is None
 
     def test_load_returns_defaults_when_empty(self) -> None:
         loaded = load_settings()
@@ -63,13 +62,12 @@ class TestDefaults:
 
 class TestRoundtrip:
     def test_save_then_load_returns_same_values(self, tmp_path: Path) -> None:
-        custom_path = tmp_path / "letter.pdf"
         original = replace(
             AppSettings.defaults(),
             default_auditor_name="Anna",
             engagements_dir=tmp_path / "engagements",
             reset_keeps_filter=True,
-            custom_briefpapier_path=custom_path,
+            default_include_statistics=False,
             undo_depth=42,
             log_level="DEBUG",
         )
@@ -79,15 +77,9 @@ class TestRoundtrip:
         assert loaded.default_auditor_name == "Anna"
         assert loaded.engagements_dir == tmp_path / "engagements"
         assert loaded.reset_keeps_filter is True
-        assert loaded.custom_briefpapier_path == custom_path
+        assert loaded.default_include_statistics is False
         assert loaded.undo_depth == 42
         assert loaded.log_level == "DEBUG"
-
-    def test_save_none_custom_briefpapier_roundtrips(self) -> None:
-        original = replace(AppSettings.defaults(), custom_briefpapier_path=None)
-        save_settings(original)
-        loaded = load_settings()
-        assert loaded.custom_briefpapier_path is None
 
     def test_bdo_keys_round_trip(self) -> None:
         original = replace(
@@ -391,3 +383,47 @@ class TestProjectFolderDefaultOutsideDocuments:
         monkeypatch.setattr(settings_store, "LEGACY_ENGAGEMENTS_DIR", tmp_path / "fehlt")
         monkeypatch.setattr(settings_store, "ENGAGEMENTS_DIR", tmp_path / "neu")
         assert load_settings().engagements_dir == tmp_path / "neu"
+
+
+class TestLegacyBriefpapierKeys:
+    """Sprint 101: eigenes Briefpapier entfällt. Alte Schlüssel stören beim Laden
+    nicht und verschwinden beim nächsten Speichern."""
+
+    def _store(self) -> QSettings:
+        return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, APP_ORG, APP_NAME)
+
+    def test_die_beiden_alten_schluessel(self) -> None:
+        assert set(_LEGACY_BRIEFPAPIER_KEYS) == {
+            "settings/default_include_briefpapier",
+            "settings/custom_briefpapier_path",
+        }
+
+    def test_einstellungen_haben_keine_briefpapier_felder(self) -> None:
+        names = {f.name for f in fields(AppSettings)}
+        assert not {n for n in names if "briefpapier" in n}
+
+    @pytest.mark.parametrize("custom_path", ["gueltig", "", "\0kaputt<>|?*", "nicht/vorhanden.pdf"])
+    def test_laden_ignoriert_alte_schluessel(self, tmp_path: Path, custom_path: str) -> None:
+        existing = tmp_path / "bp.pdf"
+        existing.write_bytes(b"%PDF-1.4")
+        store = self._store()
+        store.setValue("settings/default_include_briefpapier", "true")
+        store.setValue(
+            "settings/custom_briefpapier_path",
+            str(existing) if custom_path == "gueltig" else custom_path,
+        )
+        store.setValue("settings/default_auditor_name", "Max Mustermann")
+        store.sync()
+        loaded = load_settings()
+        assert loaded.default_auditor_name == "Max Mustermann"
+
+    def test_speichern_entfernt_alte_schluessel(self, tmp_path: Path) -> None:
+        store = self._store()
+        store.setValue("settings/default_include_briefpapier", False)
+        store.setValue("settings/custom_briefpapier_path", str(tmp_path / "bp.png"))
+        store.sync()
+        save_settings(load_settings())
+        after = self._store()
+        for key in _LEGACY_BRIEFPAPIER_KEYS:
+            assert not after.contains(key), key
+        assert after.contains("settings/default_auditor_name")

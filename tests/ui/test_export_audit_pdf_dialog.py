@@ -32,6 +32,7 @@ from sampling_tool.ui.dialogs.export_audit_pdf_dialog import (
 )
 from sampling_tool.ui.main_window import MainWindow
 from sampling_tool.ui.recent import RecentEngagementsStore
+from tests._widget_texts import widget_texts
 
 pytestmark = pytest.mark.ui
 
@@ -75,7 +76,6 @@ class TestBdoCompanyLocationDropdowns:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             default_company_key=company_key,
             default_location_key=location_key,
         )
@@ -111,7 +111,6 @@ class TestBdoCompanyLocationDropdowns:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
             default_company_key="austria_gmbh",
             default_location_key="wien",
@@ -131,7 +130,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling", "import", "export"],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         assert dialog._selected_types() == {"sampling", "import", "export"}
@@ -140,37 +138,14 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=[],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         assert {"sampling", "reset", "import", "export"}.issubset(dialog._selected_types())
-
-    def test_briefpapier_disabled_when_unavailable(self, qtbot: QtBot) -> None:
-        dialog = ExportAuditPdfDialog(
-            engagement=_engagement(),
-            event_types_available=["sampling"],
-            briefpapier_available=False,
-        )
-        qtbot.addWidget(dialog)
-        assert dialog._cb_briefpapier.isEnabled() is False
-        assert dialog._cb_briefpapier.isChecked() is False
-        assert "nicht konfiguriert" in dialog._cb_briefpapier.toolTip()
-
-    def test_briefpapier_enabled_when_available(self, qtbot: QtBot) -> None:
-        dialog = ExportAuditPdfDialog(
-            engagement=_engagement(),
-            event_types_available=["sampling"],
-            briefpapier_available=True,
-        )
-        qtbot.addWidget(dialog)
-        assert dialog._cb_briefpapier.isEnabled() is True
-        assert dialog._cb_briefpapier.isChecked() is True
 
     def test_ok_disabled_without_output_dir(self, qtbot: QtBot) -> None:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         assert _ok_enabled(dialog) is False
@@ -179,7 +154,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling", "import"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
         )
         qtbot.addWidget(dialog)
@@ -192,7 +166,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         assert not hasattr(dialog, "_from_date")
@@ -203,7 +176,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             offer_date_filter=True,
         )
         qtbot.addWidget(dialog)
@@ -214,7 +186,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
         )
         qtbot.addWidget(dialog)
@@ -228,7 +199,6 @@ class TestExportAuditPdfDialog:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling", "import"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
             offer_date_filter=True,
         )
@@ -248,7 +218,7 @@ class TestExportAuditPdfDialog:
         assert result.event_types == {"sampling"}
         assert isinstance(result.date_from, date)
         assert isinstance(result.date_to, date)
-        assert result.use_briefpapier is True
+        assert result.include_statistics is False
         assert result.include_statistics is False
 
 
@@ -260,7 +230,6 @@ class TestSelectionHint:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling", "import"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
         )
         qtbot.addWidget(dialog)
@@ -272,7 +241,6 @@ class TestSelectionHint:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling", "import"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
         )
         qtbot.addWidget(dialog)
@@ -456,7 +424,6 @@ class TestAuditExportDateFilter:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
             offer_date_filter=True,
         )
@@ -477,7 +444,6 @@ class TestScrollFallback:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         return dialog
@@ -553,7 +519,6 @@ def _dialog_at(qtbot: QtBot, now: datetime, tmp_path: Path) -> ExportAuditPdfDia
     dialog = ExportAuditPdfDialog(
         engagement=_engagement(),
         event_types_available=["sampling"],
-        briefpapier_available=True,
         default_output_dir=tmp_path,
         offer_date_filter=True,
         now_provider=lambda: now,
@@ -650,7 +615,6 @@ class TestDateRangePrefillIsControllable:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
             default_output_dir=tmp_path,
             offer_date_filter=True,
         )
@@ -671,7 +635,6 @@ class TestGermanActionLabels:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["import", "sampling", "export"],
-            briefpapier_available=False,
         )
         qtbot.addWidget(dialog)
         role = int(Qt.ItemDataRole.UserRole)
@@ -688,7 +651,6 @@ class TestGermanActionLabels:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["zukunft"],
-            briefpapier_available=False,
         )
         qtbot.addWidget(dialog)
         item = dialog._types_list.item(0)
@@ -707,9 +669,37 @@ class TestGroupTitlesHaveNoMnemonicAmpersand:
         dialog = ExportAuditPdfDialog(
             engagement=_engagement(),
             event_types_available=["sampling"],
-            briefpapier_available=True,
         )
         qtbot.addWidget(dialog)
         titles = [box.title() for box in dialog.findChildren(QGroupBox)]
         assert "BDO-Gesellschaft / Standort" in titles
         assert not [t for t in titles if "&" in t.replace("&&", "")]
+
+
+class TestNoBriefpapierOption:
+    """Sprint 101: keine Briefpapier-Checkbox mehr; Gesellschaft und Standort
+    bleiben wählbar und landen im Ergebnis."""
+
+    def _dialog(self, qtbot: QtBot, tmp_path: Path) -> ExportAuditPdfDialog:
+        dialog = ExportAuditPdfDialog(
+            engagement=_engagement(),
+            event_types_available=["sampling", "import"],
+            default_output_dir=tmp_path,
+        )
+        qtbot.addWidget(dialog)
+        return dialog
+
+    def test_kein_element_zum_briefpapier(self, qtbot: QtBot, tmp_path: Path) -> None:
+        texts = widget_texts(self._dialog(qtbot, tmp_path))
+        assert any("Statistik-Seite" in t for t in texts), "Positiv-Kontrolle"
+        assert [t for t in texts if "briefpapier" in t.lower()] == []
+
+    def test_ergebnis_ohne_briefpapier_feld(self, qtbot: QtBot, tmp_path: Path) -> None:
+        dialog = self._dialog(qtbot, tmp_path)
+        dialog._company_combo.setCurrentIndex(dialog._company_combo.findData("audit_gmbh"))
+        dialog._location_combo.setCurrentIndex(dialog._location_combo.findData("graz"))
+        dialog._on_accept()
+        result = dialog.get_result()
+        assert result is not None
+        assert not hasattr(result, "use_briefpapier")
+        assert (result.company_key, result.location_key) == ("audit_gmbh", "graz")

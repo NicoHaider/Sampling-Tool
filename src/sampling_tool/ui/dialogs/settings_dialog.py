@@ -11,10 +11,8 @@ import secrets
 from pathlib import Path
 from typing import Final
 
-from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices, QResizeEvent
+from PyQt6.QtGui import QResizeEvent
 from PyQt6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -28,7 +26,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QRadioButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -39,14 +36,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from sampling_tool.config import BDO_GREY, DEFAULT_BRIEFPAPIER, SEED_MAX, WARNING_COLOR
+from sampling_tool.config import BDO_GREY, SEED_MAX, WARNING_COLOR
 from sampling_tool.io.bdo_locations import (
     companies,
     default_company,
     default_location,
     locations,
 )
-from sampling_tool.io.briefpapier import is_portrait_briefpapier, validate_briefpapier
 from sampling_tool.io.sync_folders import SYNC_FOLDER_SETTINGS_HINT, sync_folder_hint
 from sampling_tool.logging_setup import log_file_path
 from sampling_tool.ui._dialog_buttons import mark_secondary, mark_secondary_buttons
@@ -89,16 +85,6 @@ _OUTER_MARGIN: Final[int] = 20
 _WIDTH_SAFETY_BUFFER: Final[int] = 8
 # Damit vom Projekt-Ordner mehr als nur das Pfadende sichtbar ist.
 _ENGAGEMENTS_DIR_MIN_WIDTH: Final[int] = 320
-
-# Das AuditTrail-PDF ist A4 quer; ein Bild im Hochformat wird in
-# `pdf_report._draw_background` seitenverhältnistreu verkleinert und mittig
-# gesetzt – seine Fußzeile überlagert dann die Fußzeile des Reports.
-_BRIEFPAPIER_FORMAT_HINT: Final[str] = (
-    "Empfohlen: A4 Querformat (z. B. 3508 × 2480 px oder einseitiges PDF im Querformat)"
-)
-_BRIEFPAPIER_PORTRAIT_HINT: Final[str] = (
-    "Das Briefpapier ist im Hochformat, der Report im Querformat. Es wird verkleinert dargestellt."
-)
 
 
 def _select_combo_by_key(combo: QComboBox, key: str, fallback_key: str) -> None:
@@ -320,10 +306,6 @@ class SettingsDialog(QDialog):
         self._reset_keeps_filter.setChecked(current.reset_keeps_filter)
         outer.addWidget(self._reset_keeps_filter)
 
-        self._default_briefpapier = QCheckBox("Briefpapier standardmäßig im PDF einbetten")
-        self._default_briefpapier.setChecked(current.default_include_briefpapier)
-        outer.addWidget(self._default_briefpapier)
-
         self._default_statistics = QCheckBox("Statistik-Seite standardmäßig anhängen")
         self._default_statistics.setChecked(current.default_include_statistics)
         outer.addWidget(self._default_statistics)
@@ -341,58 +323,10 @@ class SettingsDialog(QDialog):
         )
         outer.addWidget(self._audit_export_date_filter)
 
-        # ---- Briefpapier-GroupBox ----
-        group = QGroupBox("Briefpapier")
-        group_layout = QVBoxLayout(group)
-
-        self._radio_placeholder = QRadioButton("Platzhalter-Briefpapier verwenden (Default)")
-        self._radio_custom = QRadioButton("Eigenes Briefpapier verwenden:")
-        button_group = QButtonGroup(group)
-        button_group.addButton(self._radio_placeholder)
-        button_group.addButton(self._radio_custom)
-        if current.custom_briefpapier_path is None:
-            self._radio_placeholder.setChecked(True)
-        else:
-            self._radio_custom.setChecked(True)
-        group_layout.addWidget(self._radio_placeholder)
-        group_layout.addWidget(self._radio_custom)
-
-        path_row = QHBoxLayout()
-        self._custom_briefpapier = QLineEdit(
-            str(current.custom_briefpapier_path) if current.custom_briefpapier_path else ""
-        )
-        self._custom_briefpapier.setPlaceholderText("Pfad zu PNG/JPG/PDF…")
-        browse_briefpapier = QPushButton("Auswählen…")
-        mark_secondary(browse_briefpapier)
-        browse_briefpapier.clicked.connect(self._on_browse_briefpapier)
-        path_row.addWidget(self._custom_briefpapier)
-        path_row.addWidget(browse_briefpapier)
-        path_wrapper = QWidget()
-        path_wrapper.setLayout(path_row)
-        group_layout.addWidget(path_wrapper)
-
-        self._briefpapier_format_hint = _WrappingHintLabel(_BRIEFPAPIER_FORMAT_HINT)
-        self._briefpapier_format_hint.setStyleSheet(f"color: {BDO_GREY};")
-        group_layout.addWidget(self._briefpapier_format_hint)
-        # Nicht blockierend: Speichern bleibt erlaubt.
-        self._briefpapier_portrait_hint = _WrappingHintLabel(_BRIEFPAPIER_PORTRAIT_HINT)
-        self._briefpapier_portrait_hint.setStyleSheet(f"color: {WARNING_COLOR};")
-        group_layout.addWidget(self._briefpapier_portrait_hint)
-        self._custom_briefpapier.textChanged.connect(self._update_briefpapier_portrait_hint)
-        self._radio_custom.toggled.connect(self._update_briefpapier_portrait_hint)
-        self._update_briefpapier_portrait_hint()
-
-        preview_button = QPushButton("Vorschau anzeigen")
-        mark_secondary(preview_button)
-        preview_button.clicked.connect(self._on_preview_briefpapier)
-        group_layout.addWidget(preview_button)
-
-        outer.addWidget(group)
-
         # ---- Sprint 33: Standard-BDO-Gesellschaft + -Standort ----
         # Zwei unabhängige Dropdowns (analog dem Export-Dialog) – sie filtern
         # sich nicht gegenseitig. Speisen die Vorauswahl im Audit-PDF-Export.
-        bdo_box = QGroupBox("BDO-Adressblock (Standard für Audit-PDF)")
+        bdo_box = QGroupBox("BDO-Gesellschaft / Standort (Fußzeile im Audit-PDF)")
         bdo_form = QFormLayout(bdo_box)
         self._bdo_company = QComboBox()
         for company in companies():
@@ -534,55 +468,11 @@ class SettingsDialog(QDialog):
         self._sync_hint.setText(hint or "")
         self._sync_hint.setVisible(hint is not None)
 
-    def _update_briefpapier_portrait_hint(self) -> None:
-        text = self._custom_briefpapier.text().strip()
-        path = Path(text) if text else None
-        # `is_file()` zuerst: jeder Tastendruck im Pfadfeld ruft diese Methode,
-        # Pillow/pypdf sollen erst für eine vorhandene Datei laden.
-        portrait = (
-            self._radio_custom.isChecked()
-            and path is not None
-            and path.is_file()
-            and is_portrait_briefpapier(path)
-        )
-        self._briefpapier_portrait_hint.setVisible(portrait)
-
     def _on_browse_engagements_dir(self) -> None:
         start = self._engagements_dir.text() or str(self._initial.engagements_dir)
         directory = QFileDialog.getExistingDirectory(self, "Projekt-Ordner wählen", start)
         if directory:
             self._engagements_dir.setText(directory)
-
-    def _on_browse_briefpapier(self) -> None:
-        start = self._custom_briefpapier.text()
-        path_str, _filter = QFileDialog.getOpenFileName(
-            self,
-            "Briefpapier wählen",
-            start,
-            "Briefpapier (*.png *.jpg *.jpeg *.pdf);;Alle Dateien (*)",
-        )
-        if not path_str:
-            return
-        # Sprint 47 / N-010: Fail-Fast – eine unlesbare/zu große Datei wird
-        # gar nicht erst übernommen, statt erst beim Export aufzufallen.
-        try:
-            validate_briefpapier(Path(path_str))
-        except (FileNotFoundError, ValueError) as exc:
-            QMessageBox.warning(self, "Ungültiges Briefpapier", str(exc))
-            return
-        self._custom_briefpapier.setText(path_str)
-        self._radio_custom.setChecked(True)
-
-    def _on_preview_briefpapier(self) -> None:
-        path = self._active_briefpapier_path()
-        if path is None or not path.exists():
-            QMessageBox.warning(
-                self,
-                "Vorschau nicht möglich",
-                "Es ist kein gültiges Briefpapier hinterlegt.",
-            )
-            return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _on_reset_defaults(self) -> None:
         answer = QMessageBox.question(
@@ -598,11 +488,8 @@ class SettingsDialog(QDialog):
         self._auditor_name.setText(defaults.default_auditor_name)
         self._engagements_dir.setText(str(defaults.engagements_dir))
         self._reset_keeps_filter.setChecked(defaults.reset_keeps_filter)
-        self._default_briefpapier.setChecked(defaults.default_include_briefpapier)
         self._default_statistics.setChecked(defaults.default_include_statistics)
         self._audit_export_date_filter.setChecked(defaults.audit_export_offer_date_filter)
-        self._radio_placeholder.setChecked(True)
-        self._custom_briefpapier.clear()
         _select_combo_by_key(self._bdo_company, defaults.bdo_company_key, default_company().key)
         _select_combo_by_key(self._bdo_location, defaults.bdo_location_key, default_location().key)
         self._chk_show_dashboard.setChecked(defaults.show_dashboard)
@@ -618,23 +505,6 @@ class SettingsDialog(QDialog):
         _select_combo_by_key(self._ui_scale, defaults.ui_scale, defaults.ui_scale)
 
     def _on_accept(self) -> None:
-        custom_path: Path | None = None
-        if self._radio_custom.isChecked():
-            text = self._custom_briefpapier.text().strip()
-            if text:
-                custom_path = Path(text)
-
-        if custom_path is not None:
-            # Sprint 47 / N-010: auch ein manuell ins Textfeld getippter/
-            # editierter Pfad (statt über „Auswählen…") muss Fail-Fast
-            # geprüft werden – eine unlesbare Datei darf nie gespeichert
-            # werden.
-            try:
-                validate_briefpapier(custom_path)
-            except (FileNotFoundError, ValueError) as exc:
-                QMessageBox.warning(self, "Ungültiges Briefpapier", str(exc))
-                return
-
         engagements_text = self._engagements_dir.text().strip()
         if not engagements_text:
             QMessageBox.warning(self, "Ungültiger Pfad", "Bitte einen Projekt-Ordner angeben.")
@@ -644,9 +514,7 @@ class SettingsDialog(QDialog):
             default_auditor_name=self._auditor_name.text().strip(),
             engagements_dir=Path(engagements_text),
             reset_keeps_filter=self._reset_keeps_filter.isChecked(),
-            default_include_briefpapier=self._default_briefpapier.isChecked(),
             default_include_statistics=self._default_statistics.isChecked(),
-            custom_briefpapier_path=custom_path,
             audit_export_offer_date_filter=self._audit_export_date_filter.isChecked(),
             bdo_company_key=self._bdo_company.currentData() or "",
             bdo_location_key=self._bdo_location.currentData() or "",
@@ -671,12 +539,3 @@ class SettingsDialog(QDialog):
             first_run_completed=self._initial.first_run_completed,
         )
         self.accept()
-
-    # ---- intern --------------------------------------------------------
-
-    def _active_briefpapier_path(self) -> Path | None:
-        """Pfad, den die Vorschau-Schaltfläche öffnen soll."""
-        if self._radio_custom.isChecked():
-            text = self._custom_briefpapier.text().strip()
-            return Path(text) if text else None
-        return DEFAULT_BRIEFPAPIER if DEFAULT_BRIEFPAPIER.exists() else None

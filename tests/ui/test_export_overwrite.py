@@ -125,7 +125,6 @@ def _audit_pdf_result(out_dir: Path) -> tuple[object, Path]:
         date_from=None,
         date_to=None,
         event_types=set(),
-        use_briefpapier=False,
         include_statistics=False,
     )
     return result, target

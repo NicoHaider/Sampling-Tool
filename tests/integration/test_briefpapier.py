@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from pytestqt.qtbot import QtBot
 
 from sampling_tool.config import DEFAULT_BRIEFPAPIER
 from sampling_tool.io import briefpapier as bp
@@ -235,79 +234,6 @@ class TestMissingDecoderFailsLoud:
         errors = [r for r in caplog.records if r.levelno == logging.ERROR]
         assert any("Pillow" in r.getMessage() for r in errors), [r.getMessage() for r in errors]
         assert all(r.exc_info is not None for r in errors)
-
-    @pytest.mark.ui
-    def test_settings_dialog_rejects_when_decoder_missing(
-        self, qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from PyQt6.QtWidgets import QMessageBox
-
-        from sampling_tool.ui.dialogs.settings_dialog import SettingsDialog
-        from sampling_tool.ui.settings_store import AppSettings
-
-        dialog = SettingsDialog(AppSettings.defaults())
-        qtbot.addWidget(dialog)
-        png = _make_png(tmp_path / "letter.png")
-        monkeypatch.setattr(
-            "sampling_tool.ui.dialogs.settings_dialog.QFileDialog.getOpenFileName",
-            lambda *a, **k: (str(png), ""),
-        )
-        warnings: list[tuple[str, str]] = []
-        monkeypatch.setattr(
-            QMessageBox,
-            "warning",
-            lambda _self, title, text, *a, **k: warnings.append((title, text)),
-        )
-        monkeypatch.setitem(sys.modules, "PIL", None)
-
-        dialog._on_browse_briefpapier()
-
-        assert dialog._custom_briefpapier.text() == ""
-        assert dialog._radio_custom.isChecked() is False
-        assert len(warnings) == 1
-        title, text = warnings[0]
-        assert title == "Ungültiges Briefpapier"
-        assert "Pillow" in text
-
-    @pytest.mark.ui
-    def test_resolve_falls_back_to_default_when_decoder_missing(
-        self,
-        qtbot: QtBot,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        from dataclasses import replace
-
-        from sampling_tool.ui.controllers.workspace_session import WorkspaceSession
-        from sampling_tool.ui.main_window import MainWindow
-        from sampling_tool.ui.recent import RecentEngagementsStore
-        from sampling_tool.ui.settings_store import AppSettings
-
-        window = MainWindow()
-        qtbot.addWidget(window)
-        png = _make_png(tmp_path / "letter.png")
-        settings = replace(AppSettings.defaults(), custom_briefpapier_path=png)
-        session = WorkspaceSession(
-            window, settings, RecentEngagementsStore(path=tmp_path / "recent.json")
-        )
-        default = bp.BriefpapierConfig(background_image=tmp_path / "default.pdf")
-        monkeypatch.setattr(
-            "sampling_tool.ui.controllers.workspace_session.get_default_briefpapier",
-            lambda: default,
-        )
-        monkeypatch.setitem(sys.modules, "PIL", None)
-
-        with caplog.at_level(
-            logging.WARNING, logger="sampling_tool.ui.controllers.workspace_session"
-        ):
-            cfg = session.resolve_briefpapier()
-
-        assert cfg is default
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("ungültig" in r.getMessage() for r in warnings), [
-            r.getMessage() for r in warnings
-        ]
 
 
 class TestValidBriefpapierUnchanged:
