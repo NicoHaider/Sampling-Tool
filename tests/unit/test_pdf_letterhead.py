@@ -147,11 +147,13 @@ class TestIntroSentence:
 def vienna_time(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Ortszeit Europe/Vienna für einen Test – die CI-Runner laufen in UTC, dort
     fiele ein Fehler bei der Umrechnung sonst nie auf."""
+    # Über getattr: unter Windows fehlt `time.tzset` auch im Typ-Stub (mypy).
+    tzset = getattr(time, "tzset")  # noqa: B009
     monkeypatch.setenv("TZ", "Europe/Vienna")
-    time.tzset()
+    tzset()
     yield
     monkeypatch.undo()
-    time.tzset()
+    tzset()
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset gibt es unter Windows nicht")
