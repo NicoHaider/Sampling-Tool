@@ -7,7 +7,7 @@ geratenen Widget-Klassen.
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QComboBox, QWidget
+from PyQt6.QtWidgets import QComboBox, QTabWidget, QWidget
 
 
 def widget_texts(root: QWidget) -> list[str]:
@@ -22,4 +22,6 @@ def widget_texts(root: QWidget) -> list[str]:
                     texts.append(result)
         if isinstance(widget, QComboBox):
             texts.extend(widget.itemText(i) for i in range(widget.count()))
+        if isinstance(widget, QTabWidget):
+            texts.extend(widget.tabText(i) for i in range(widget.count()))
     return [text for text in texts if text]

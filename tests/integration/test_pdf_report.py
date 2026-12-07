@@ -845,3 +845,36 @@ class TestMissingLogoFailsLoud:
         with pytest.raises(LetterheadError, match="neu installieren"):
             AuditTrailPDF().render(_MUSTER, [_evt("import")], out)
         assert not out.exists()
+
+
+class TestLogoCheckedOnEveryExport:
+    """Review Sprint 101: verschwindet oder zerbricht das Logo nach einem
+    erfolgreichen Export, meldet der nächste Export trotzdem den deutschen Text –
+    keine im Prozess gemerkte Logo-Größe überspringt die Prüfung."""
+
+    def _logo_copy(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        copy = tmp_path / "branding" / "bdo_logo.png"
+        copy.parent.mkdir()
+        copy.write_bytes(config.BDO_LOGO.read_bytes())
+        monkeypatch.setattr(config, "BDO_LOGO", copy)
+        return copy
+
+    def test_geloeschtes_logo_beim_zweiten_export(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        logo = self._logo_copy(tmp_path, monkeypatch)
+        AuditTrailPDF().render(_MUSTER, [_evt("import")], tmp_path / "erst.pdf")
+        logo.unlink()
+        second = tmp_path / "zweit.pdf"
+        with pytest.raises(LetterheadError, match="neu installieren"):
+            AuditTrailPDF().render(_MUSTER, [_evt("import")], second)
+        assert not second.exists()
+
+    def test_kaputtes_logo_beim_zweiten_export(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        logo = self._logo_copy(tmp_path, monkeypatch)
+        AuditTrailPDF().render(_MUSTER, [_evt("import")], tmp_path / "erst.pdf")
+        logo.write_bytes(b"\x89PNG kaputt")
+        with pytest.raises(LetterheadError, match="neu installieren"):
+            AuditTrailPDF().render(_MUSTER, [_evt("import")], tmp_path / "zweit.pdf")

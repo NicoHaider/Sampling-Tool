@@ -326,8 +326,7 @@ ui ──▶ controllers ──▶ core ◀── io
     verweigern Stichproben, die nicht in der Sidebar-Liste stehen. `persist_
     state()` / `restore_state()`-Lebenszyklus, `refresh_audit_trail()` /
     `refresh_dashboard()` / `refresh_views()`, `select_dataset(id)`
-    (geteilt von Selection- und WorkspaceController), `resolve_brief
-    papier()`, `default_export_dir()`, `error(message)`, `reset_to_
+    (geteilt von Selection- und WorkspaceController), `default_export_dir()`, `error(message)`, `reset_to_
     welcome()`, `apply_new_settings()`. `AUDIT_EVENT_DISPLAY_LIMIT =
     10_000` als zentrale Konstante (vorher 4× hardgecodet, Pass-2 Q-008).
   - `controllers/engagement_controller.py` – Engagement-Lifecycle:

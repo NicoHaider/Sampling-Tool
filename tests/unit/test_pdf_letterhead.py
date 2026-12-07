@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -138,6 +141,35 @@ class TestIntroSentence:
             assert "reproduzierbar" in template
             assert "Expert" not in template
             assert "Qualitätsstandard" not in template
+
+
+@pytest.fixture
+def vienna_time(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Ortszeit Europe/Vienna für einen Test – die CI-Runner laufen in UTC, dort
+    fiele ein Fehler bei der Umrechnung sonst nie auf."""
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset gibt es unter Windows nicht")
+class TestIntroSentenceInViennaTime:
+    def test_kurz_vor_mitternacht_utc_ist_schon_der_folgetag(self, vienna_time: None) -> None:
+        assert os.environ["TZ"] == "Europe/Vienna"
+        ts = datetime(2026, 5, 11, 23, 30, tzinfo=UTC)  # 12.05. 01:30 MESZ
+        assert format_event_timestamp(ts) == "2026-05-12 01:30:00"
+        assert build_intro_sentence([_evt(EVENT_TYPE_SAMPLING, ts)]) == INTRO_SINGLE.format(
+            date="12.05.2026"
+        )
+
+    def test_zwei_utc_tage_sind_ein_wiener_tag(self, vienna_time: None) -> None:
+        events = [
+            _evt(EVENT_TYPE_SAMPLING, datetime(2026, 5, 11, 22, 30, tzinfo=UTC)),
+            _evt(EVENT_TYPE_SAMPLING, datetime(2026, 5, 12, 6, 0, tzinfo=UTC)),
+        ]
+        assert build_intro_sentence(events) == INTRO_SAME_DAY.format(date="12.05.2026")
 
 
 class TestFooterAddress:

@@ -710,6 +710,7 @@ class TestNoBriefpapierSection:
         texts = widget_texts(dialog)
         assert texts, "Positiv-Kontrolle: der Dialog hat Texte"
         assert any("Statistik-Seite" in t for t in texts)
+        assert "Reports" in texts, "Positiv-Kontrolle: Tab-Titel werden mit erfasst"
         assert [t for t in texts if "briefpapier" in t.lower()] == []
 
     def test_gesellschaft_und_standort_bleiben(self, qtbot: QtBot, defaults: AppSettings) -> None:

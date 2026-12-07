@@ -11,7 +11,6 @@ Qt-frei: nur reportlab und stdlib.
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
@@ -81,7 +80,6 @@ class LetterheadError(RuntimeError):
     """Das mitgelieferte BDO-Logo fehlt oder ist nicht lesbar."""
 
 
-@functools.lru_cache(maxsize=4)
 def _logo_pixels(path: Path) -> tuple[int, int]:
     width, height = ImageReader(str(path)).getSize()
     if width <= 0 or height <= 0:
@@ -94,8 +92,9 @@ def logo_size() -> tuple[float, float]:
 
     Wirft `LetterheadError`, wenn die Datei fehlt oder nicht lesbar ist.
     """
-    # Bei jedem Aufruf neu gelesen, nicht beim Import: so prüft ein Test mit
-    # verlegtem `config.BDO_LOGO` denselben Pfad wie der Export.
+    # Bei jedem Aufruf neu gelesen, nicht gemerkt: verschwindet oder zerbricht
+    # die Datei nach einem Export, meldet der nächste trotzdem den deutschen
+    # Text statt eines reportlab-Fehlers; ein getauschtes Logo gilt sofort.
     try:
         px_w, px_h = _logo_pixels(config.BDO_LOGO)
     except Exception as exc:

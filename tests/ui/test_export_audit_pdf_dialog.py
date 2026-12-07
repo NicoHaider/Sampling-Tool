@@ -221,7 +221,6 @@ class TestExportAuditPdfDialog:
         assert isinstance(result.date_from, date)
         assert isinstance(result.date_to, date)
         assert result.include_statistics is False
-        assert result.include_statistics is False
 
 
 class TestSelectionHint:
