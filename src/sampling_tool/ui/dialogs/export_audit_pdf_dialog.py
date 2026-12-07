@@ -51,6 +51,7 @@ from sampling_tool.ui._dialog_sizing import (
     clamp_dialog_width_to_screen,
     content_min_width,
 )
+from sampling_tool.ui.dialogs._bdo_choice import add_no_choice_item
 from sampling_tool.ui.dialogs._export_base import (
     HINT_NO_EVENT_TYPES,
     ExportTargetWidget,
@@ -271,12 +272,14 @@ class ExportAuditPdfDialog(QDialog):
         self._company_combo = QComboBox()
         for company in companies():
             self._company_combo.addItem(company.name, company.key)
+        add_no_choice_item(self._company_combo)
 
         self._location_combo = QComboBox()
         for location in locations():
             self._location_combo.addItem(
                 f"{location.display_name} ({location.bundesland})", location.key
             )
+        add_no_choice_item(self._location_combo)
 
         self._preselect_combo(self._company_combo, self._default_company_key, default_company().key)
         self._preselect_combo(

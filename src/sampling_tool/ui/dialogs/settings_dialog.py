@@ -51,6 +51,7 @@ from sampling_tool.ui._dialog_sizing import (
     clamp_dialog_width_to_screen,
 )
 from sampling_tool.ui._scaling import UI_SCALE_LEVELS
+from sampling_tool.ui.dialogs._bdo_choice import add_no_choice_item
 from sampling_tool.ui.settings_store import (
     LOG_LEVELS,
     OPEN_SNAPSHOTS_KEEP_RANGE,
@@ -331,11 +332,13 @@ class SettingsDialog(QDialog):
         self._bdo_company = QComboBox()
         for company in companies():
             self._bdo_company.addItem(company.name, company.key)
+        add_no_choice_item(self._bdo_company)
         self._bdo_location = QComboBox()
         for location in locations():
             self._bdo_location.addItem(
                 f"{location.display_name} ({location.bundesland})", location.key
             )
+        add_no_choice_item(self._bdo_location)
         _select_combo_by_key(self._bdo_company, current.bdo_company_key, default_company().key)
         _select_combo_by_key(self._bdo_location, current.bdo_location_key, default_location().key)
         bdo_form.addRow("Standard-BDO-Gesellschaft", self._bdo_company)

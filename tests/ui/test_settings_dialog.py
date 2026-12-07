@@ -19,6 +19,7 @@ from pytestqt.qtbot import QtBot
 
 from sampling_tool.config import APP_NAME, APP_ORG
 from sampling_tool.ui._scaling import load_scaled_stylesheet
+from sampling_tool.ui.dialogs._bdo_choice import NO_BDO_KEY, NO_BDO_LABEL
 from sampling_tool.ui.dialogs.settings_dialog import (
     _ENGAGEMENTS_DIR_MIN_WIDTH,
     _SEED_AUTO_HINT,
@@ -720,3 +721,27 @@ class TestNoBriefpapierSection:
         result = dialog.get_settings()
         assert result is not None
         assert (result.bdo_company_key, result.bdo_location_key) == ("gmbh", "salzburg")
+
+
+class TestNoBdoChoiceInSettings:
+    """Sprint 101: „Keine Angabe" lässt sich auch als Vorbelegung speichern."""
+
+    def test_eintrag_vorhanden_und_speicherbar(self, qtbot: QtBot, defaults: AppSettings) -> None:
+        dialog = SettingsDialog(defaults)
+        qtbot.addWidget(dialog)
+        for combo in (dialog._bdo_company, dialog._bdo_location):
+            assert combo.itemText(combo.count() - 1) == NO_BDO_LABEL
+            combo.setCurrentIndex(combo.findData(NO_BDO_KEY))
+        dialog._on_accept()
+        result = dialog.get_settings()
+        assert result is not None
+        assert (result.bdo_company_key, result.bdo_location_key) == (NO_BDO_KEY, NO_BDO_KEY)
+
+    def test_gespeicherte_keine_angabe_wird_angezeigt(self, qtbot: QtBot) -> None:
+        current = replace(
+            AppSettings.defaults(), bdo_company_key=NO_BDO_KEY, bdo_location_key=NO_BDO_KEY
+        )
+        dialog = SettingsDialog(current)
+        qtbot.addWidget(dialog)
+        assert dialog._bdo_company.currentData() == NO_BDO_KEY
+        assert dialog._bdo_location.currentData() == NO_BDO_KEY

@@ -22,6 +22,7 @@ from sampling_tool.ui._scaling import load_scaled_stylesheet
 from sampling_tool.ui.controllers._factories import default_audit_pdf_factory
 from sampling_tool.ui.controllers.export_controller import filter_audit_events
 from sampling_tool.ui.controllers.main_controller import MainController
+from sampling_tool.ui.dialogs._bdo_choice import NO_BDO_KEY, NO_BDO_LABEL
 from sampling_tool.ui.dialogs._export_base import (
     HINT_NO_AUDIT_EVENTS,
     HINT_NO_EVENT_TYPES,
@@ -83,9 +84,10 @@ class TestBdoCompanyLocationDropdowns:
         return dialog
 
     def test_beide_dropdowns_voll_befuellt(self, qtbot: QtBot) -> None:
+        # Sprint 101: dazu je ein letzter Eintrag „Keine Angabe".
         dialog = self._dialog(qtbot)
-        assert dialog._company_combo.count() == len(companies())
-        assert dialog._location_combo.count() == len(locations())
+        assert dialog._company_combo.count() == len(companies()) + 1
+        assert dialog._location_combo.count() == len(locations()) + 1
 
     def test_dropdowns_sind_unabhaengig(self, qtbot: QtBot) -> None:
         dialog = self._dialog(qtbot)
@@ -95,7 +97,7 @@ class TestBdoCompanyLocationDropdowns:
         assert idx >= 0
         dialog._company_combo.setCurrentIndex(idx)
         assert dialog._location_combo.count() == location_count_before
-        assert dialog._location_combo.count() == len(locations())
+        assert dialog._location_combo.count() == len(locations()) + 1
 
     def test_vorauswahl_aus_keys(self, qtbot: QtBot) -> None:
         dialog = self._dialog(qtbot, company_key="consulting_gmbh", location_key="linz")
@@ -703,3 +705,46 @@ class TestNoBriefpapierOption:
         assert result is not None
         assert not hasattr(result, "use_briefpapier")
         assert (result.company_key, result.location_key) == ("audit_gmbh", "graz")
+
+
+class TestNoBdoChoice:
+    """Sprint 101: Gesellschaft und Standort sind abwählbar – dann entfällt die
+    Adresszeile in der Fußzeile."""
+
+    def _dialog(self, qtbot: QtBot, tmp_path: Path, **kwargs: Any) -> ExportAuditPdfDialog:
+        dialog = ExportAuditPdfDialog(
+            engagement=_engagement(),
+            event_types_available=["sampling"],
+            default_output_dir=tmp_path,
+            **kwargs,
+        )
+        qtbot.addWidget(dialog)
+        return dialog
+
+    def test_letzter_eintrag_ist_keine_angabe(self, qtbot: QtBot, tmp_path: Path) -> None:
+        dialog = self._dialog(qtbot, tmp_path)
+        for combo in (dialog._company_combo, dialog._location_combo):
+            last = combo.count() - 1
+            assert combo.itemText(last) == NO_BDO_LABEL
+            assert combo.itemData(last) == NO_BDO_KEY
+
+    def test_vorauswahl_bleibt_der_erste_eintrag(self, qtbot: QtBot, tmp_path: Path) -> None:
+        dialog = self._dialog(qtbot, tmp_path)
+        assert dialog._company_combo.currentIndex() == 0
+        assert dialog._location_combo.currentIndex() == 0
+
+    def test_keine_angabe_im_ergebnis(self, qtbot: QtBot, tmp_path: Path) -> None:
+        dialog = self._dialog(qtbot, tmp_path)
+        dialog._company_combo.setCurrentIndex(dialog._company_combo.findData(NO_BDO_KEY))
+        dialog._location_combo.setCurrentIndex(dialog._location_combo.findData(NO_BDO_KEY))
+        dialog._on_accept()
+        result = dialog.get_result()
+        assert result is not None
+        assert (result.company_key, result.location_key) == (NO_BDO_KEY, NO_BDO_KEY)
+
+    def test_gemerkte_keine_angabe_wird_vorausgewaehlt(self, qtbot: QtBot, tmp_path: Path) -> None:
+        dialog = self._dialog(
+            qtbot, tmp_path, default_company_key=NO_BDO_KEY, default_location_key=NO_BDO_KEY
+        )
+        assert dialog._company_combo.currentData() == NO_BDO_KEY
+        assert dialog._location_combo.currentData() == NO_BDO_KEY

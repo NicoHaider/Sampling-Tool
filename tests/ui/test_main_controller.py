@@ -3462,6 +3462,61 @@ class TestSettingsIntegration:
         finally:
             controller.engagement.handle_close_engagement()
 
+    def test_audit_pdf_keine_angabe_ergibt_keine_adresse(
+        self,
+        window: MainWindow,
+        recent_store: RecentEngagementsStore,
+        populated_db: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Sprint 101: „Keine Angabe" → der Task bekommt weder Gesellschaft noch
+        Standort, die Wahl wird trotzdem gemerkt."""
+        from pathlib import Path as _Path
+
+        from sampling_tool.ui.dialogs._bdo_choice import NO_BDO_KEY
+        from sampling_tool.ui.dialogs.export_audit_pdf_dialog import (
+            ExportAuditPdfDialogResult,
+        )
+        from sampling_tool.ui.workers.tasks import AuditPdfExportTask
+
+        result = ExportAuditPdfDialogResult(
+            output_path=tmp_path / "trail.pdf",
+            date_from=None,
+            date_to=None,
+            event_types=set(),
+            include_statistics=True,
+            company_key=NO_BDO_KEY,
+            location_key=NO_BDO_KEY,
+        )
+        captured: dict[str, AuditPdfExportTask] = {}
+
+        def fake_run_task(self: object, task: AuditPdfExportTask) -> _Path:
+            captured["task"] = task
+            return task.output_path
+
+        monkeypatch.setattr(
+            "sampling_tool.ui.controllers.export_controller.TaskProgressDialog.run_task",
+            fake_run_task,
+        )
+        factory = lambda *args, **kw: _StubExportDialog(result)  # noqa: E731
+        controller = MainController(
+            window,
+            recent_store=recent_store,
+            audit_pdf_dialog_factory=factory,  # type: ignore[arg-type]
+        )
+        try:
+            controller.engagement.handle_open_engagement(populated_db)
+            with patch("sampling_tool.ui.controllers.export_controller.QMessageBox.information"):
+                controller.export.handle_export_audit_pdf()
+            task = captured["task"]
+            assert task.company is None
+            assert task.location is None
+            assert controller.session.settings.bdo_company_key == NO_BDO_KEY
+            assert controller.session.settings.bdo_location_key == NO_BDO_KEY
+        finally:
+            controller.engagement.handle_close_engagement()
+
     def test_reset_keeps_filter_when_setting_enabled(
         self,
         window: MainWindow,
