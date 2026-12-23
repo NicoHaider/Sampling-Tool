@@ -7,10 +7,15 @@ Hier nur die UI-Anbindung: PNG → QPixmap, kein Figure-Leak.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Any, cast
+
 import matplotlib.pyplot as plt
 import pytest
 from PyQt6.QtGui import QPixmap
 
+from sampling_tool.io import charts
+from sampling_tool.ui.widgets import chart_renderer
 from sampling_tool.ui.widgets.chart_renderer import render_bar_chart, render_line_chart
 
 pytestmark = pytest.mark.ui
@@ -37,10 +42,48 @@ def test_line_chart_returns_non_empty_pixmap(qtbot: object) -> None:
 def test_repeated_render_does_not_leak_figures(qtbot: object) -> None:
     """Viele Renders hintereinander dürfen keine offenen Figures hinterlassen."""
     plt.close("all")
-    for _ in range(20):
-        render_bar_chart(["A", "B"], [1.0, 2.0])
-        render_line_chart(["A", "B"], [1.0, 2.0])
+    for i in range(20):  # je Runde andere Werte – gleiche kämen aus dem Cache
+        render_bar_chart(["A", "B"], [1.0, float(i)])
+        render_line_chart(["A", "B"], [1.0, float(i)])
     assert plt.get_fignums() == []
+
+
+class TestChartCache:
+    """Gleiche Diagramme rendert matplotlib nur einmal, andere neu."""
+
+    @pytest.fixture
+    def rendered(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+        calls: list[str] = []
+        for name in ("render_bar_chart_bytes", "render_line_chart_bytes"):
+            real = getattr(charts, name)
+
+            def spy(*args: Any, _real: Any = real, _name: str = name, **kwargs: Any) -> bytes:
+                calls.append(_name)
+                return cast(bytes, _real(*args, **kwargs))
+
+            monkeypatch.setattr(charts, name, spy)
+        chart_renderer._bar_chart_png.cache_clear()
+        chart_renderer._line_chart_png.cache_clear()
+        yield calls
+        chart_renderer._bar_chart_png.cache_clear()
+        chart_renderer._line_chart_png.cache_clear()
+
+    def test_same_chart_renders_once(self, qtbot: object, rendered: list[str]) -> None:
+        for render in (render_bar_chart, render_line_chart):
+            first = render(["A", "B"], [1.0, 2.0], "T")
+            again = render(["A", "B"], [1.0, 2.0], "T")
+            assert first.toImage() == again.toImage()
+        assert rendered == ["render_bar_chart_bytes", "render_line_chart_bytes"]
+
+    def test_any_changed_argument_renders_again(self, qtbot: object, rendered: list[str]) -> None:
+        render_bar_chart(["A", "B"], [1.0, 2.0], "T")
+        render_bar_chart(["A", "B"], [1.0, 3.0], "T")
+        render_bar_chart(["A", "C"], [1.0, 2.0], "T")
+        render_bar_chart(["A", "B"], [1.0, 2.0], "U")
+        render_bar_chart(["A", "B"], [1.0, 2.0], "T", device_pixel_ratio=2.0)
+        render_bar_chart(["A", "B"], [1.0, 2.0], "T", horizontal=True)
+        render_bar_chart(["A", "B"], [1.0, 2.0], "T", integer_ticks=True)
+        assert len(rendered) == 7
 
 
 def test_empty_inputs_render_blank_pixmap(qtbot: object) -> None:

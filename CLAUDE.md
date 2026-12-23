@@ -415,13 +415,13 @@ ui ──▶ controllers ──▶ core ◀── io
     Volltextsuche und ComboBoxen (Aktion / User / Zeitraum), sortierbar.
     Doppelklick emittiert `event_double_clicked(int)` – der Controller
     sucht den passenden Sample-Event und markiert das Sample.
-    **Sprint 24 / P-010**: Der Volltext-Haystack wird pro Event genau
-    einmal beim Event-Load vorberechnet (`_haystack_cache`, Rebuild via
-    `modelReset`-Signal; Connection bewusst VOR `super().setSourceModel()`
-    plus Early-Return bei unverändertem Model, damit der Cache vor Qts
-    internem Re-Filter frisch ist), nicht mehr pro Row und Tastenanschlag
-    – 20k Events: 195 → 130 ms/Anschlag. Treffer bit-identisch zum alten
-    Inline-Aufbau (Oracle-Test in tests/ui/test_audit_trail_view.py).
+    **Sortierung im Model:** `AuditTrailModel.sort` sortiert mit einem
+    Schlüssel je Event (`_sort_key`), `AuditTrailFilterProxy` filtert nur und
+    reicht `sort` durch. Kein `lessThan` im Proxy wieder einführen: das waren bei
+    10k Events rund 70.000 Python-Rückrufe je Aktualisierung (nach jeder Aktion).
+    Reihenfolge samt Gleichständen ist gegen die alte Sortierung gepinnt
+    (`TestSortingInModel`). Suchtexte (P-010) baut `haystack_at` je Event
+    höchstens einmal und erst bei der ersten Suche.
     **Sprint 25**: Volltextsuche ist literales, case-insensitives
     Substring-Matching via `set_search_text` (rohe Nadel, einmal pro
     Filter-Änderung gelowercased). Vorher lief sie über
@@ -434,7 +434,8 @@ ui ──▶ controllers ──▶ core ◀── io
     Stichproben, Sampling-Historie). Charts werden via `chart_renderer`
     als `QPixmap` in `QLabel`s gerendert. Klicks auf einzelne Samples
     emittieren `sample_clicked(int)`.
-  - `widgets/chart_renderer.py` – Dünner Pixmap-Wrapper (~35 LoC).
+  - `widgets/chart_renderer.py` – Dünner Pixmap-Wrapper; merkt sich die PNG-Bytes
+    der letzten 32 Diagramme je Art (`lru_cache`, gleiche Argumente = gleiche Bytes).
     `render_bar/line/pie_chart` rufen die `_bytes`-Funktionen aus
     `sampling_tool.io.charts` auf und wandeln das PNG via
     `QImage.fromData` → `QPixmap`. Heavy-Lifting (matplotlib, BDO-
