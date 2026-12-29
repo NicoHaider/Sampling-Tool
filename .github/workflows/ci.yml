@@ -12,8 +12,12 @@ jobs:
   # `test (<os>, <python-version>)`. Umbenennen oder Matrix umbauen lässt die
   # Required Checks ins Leere zeigen – main wäre danach ungeschützt oder
   # dauerhaft blockiert.
+  #
+  # macOS läuft auf einem Intel-Mac: im Dezember 2026 teilte GitHub für
+  # `macos-latest` (Apple Silicon) wiederholt keinen Runner zu. Umgelenkt wird nur
+  # `runs-on`, der Matrix-Wert (und damit der Check-Name) bleibt.
   test:
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
