@@ -627,31 +627,7 @@ class ExcelImporter:
             except StopIteration:
                 return
 
-        next_row_id = 1
-        for raw in rows_iter:
-            if _is_blank(raw):
-                stats.skipped_rows += 1
-                continue
-            _enforce_cell_length_limit(raw)
-            values = {
-                col: _coerce_value(raw[i] if i < len(raw) else None)
-                for i, col in enumerate(columns)
-            }
-            row = DatasetRow(row_id=next_row_id, values=values)
-            next_row_id += 1
-            stats.processed_count += 1
-            # Zählt Skipped-Rows mit – sonst wäre eine XLSX mit unbegrenzt
-            # vielen Leerzeilen nie durch die Hard-Grenze gestoppt (der
-            # `continue` oben läuft am Limit-Check vorbei).
-            _enforce_row_limit(stats.processed_count + stats.skipped_rows)
-            if stats.processed_count % _PROGRESS_INTERVAL == 0:
-                self._check_cancel()
-                if self.progress is not None:
-                    self.progress(stats.processed_count, max(total_estimate, stats.processed_count))
-            yield row
-
-        if self.progress is not None:
-            self.progress(stats.processed_count, stats.processed_count)
+        yield from self._excel_data_rows(rows_iter, columns, stats, total_estimate)
 
     # ---- Excel ----------------------------------------------------------
 
@@ -713,17 +689,23 @@ class ExcelImporter:
             # sein, aber wenn das Sheet zwischen Pässen geleert würde.
             return
 
+        yield from self._excel_data_rows(rows_iter, columns, stats, total_estimate)
+
+    def _excel_data_rows(
+        self,
+        rows_iter: Iterator[list[Any]],
+        columns: list[str],
+        stats: ImportStats,
+        total_estimate: int,
+    ) -> Iterator[DatasetRow]:
+        """Gemeinsame Schleife beider Excel-Pfade ab der ersten Datenzeile."""
         next_row_id = 1
         for raw in rows_iter:
             if _is_blank(raw):
                 stats.skipped_rows += 1
                 continue
             _enforce_cell_length_limit(raw)
-            values = {
-                col: _coerce_value(raw[i] if i < len(raw) else None)
-                for i, col in enumerate(columns)
-            }
-            row = DatasetRow(row_id=next_row_id, values=values)
+            row = DatasetRow(row_id=next_row_id, values=_row_values(columns, raw))
             next_row_id += 1
             stats.processed_count += 1
             # Zählt Skipped-Rows mit – sonst wäre eine XLSX mit unbegrenzt
@@ -800,11 +782,7 @@ class ExcelImporter:
                 stats.skipped_rows += pending_blanks
                 pending_blanks = 0
                 _enforce_cell_length_limit(raw)
-                values = {
-                    col: _coerce_value(raw[i] if i < len(raw) else None)
-                    for i, col in enumerate(columns)
-                }
-                row = DatasetRow(row_id=next_row_id, values=values)
+                row = DatasetRow(row_id=next_row_id, values=_row_values(columns, raw))
                 next_row_id += 1
                 stats.processed_count += 1
                 _enforce_row_limit(stats.processed_count + stats.skipped_rows)
@@ -1017,7 +995,11 @@ def _non_empty_count(row: list[Any] | tuple[Any, ...]) -> int:
 
 
 def _is_blank(row: list[Any] | tuple[Any, ...]) -> bool:
-    return all(c is None or (isinstance(c, str) and c.strip() == "") for c in row)
+    # Schleife statt `all(...)`: läuft je Zeile, meist entscheidet schon die erste Zelle.
+    for cell in row:
+        if cell is not None and not (isinstance(cell, str) and cell.strip() == ""):
+            return False
+    return True
 
 
 def _generic_columns(width: int) -> list[str]:
@@ -1195,6 +1177,14 @@ def _csv_row_at(source: _CsvSource, index: int) -> tuple[list[str] | None, int]:
 # ---------------------------------------------------------------------------
 
 
+def _row_values(columns: list[str], raw: list[Any]) -> dict[str, Any]:
+    """Zellen einer Zeile je Spalte: fehlende werden `None`, überzählige entfallen."""
+    missing = len(columns) - len(raw)
+    if missing > 0:
+        raw = [*raw, *itertools.repeat(None, missing)]
+    return dict(zip(columns, map(_coerce_value, raw), strict=False))
+
+
 def _coerce_value(value: Any) -> Any:
     """Mappt Calamine-/CSV-Zellwerte auf native Python-Typen.
 
@@ -1213,6 +1203,11 @@ def _coerce_value(value: Any) -> Any:
     """
     if value is None:
         return None
+    # Text und Kommazahlen zuerst: das sind fast alle Zellen.
+    if isinstance(value, str):
+        return _coerce_string(value)
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else value
     # `bool` vor `int` prüfen – bool ist subclass von int.
     if isinstance(value, bool):
         return value
@@ -1225,12 +1220,6 @@ def _coerce_value(value: Any) -> Any:
         return value
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
-        if value.is_integer():
-            return int(value)
-        return value
-    if isinstance(value, str):
-        return _coerce_string(value)
     # Letztes Mittel: stringifizieren, damit JSON-Persistierung funktioniert.
     return str(value)
 
@@ -1246,6 +1235,13 @@ def _coerce_string(value: str) -> Any:
     text = value.strip()
     if text == "":
         return None
+    if not text.isdecimal():
+        if _cannot_be_number(text):
+            return text
+        if "." in text or "," in text:
+            # `int()` akzeptiert beides nie.
+            as_float = _try_float(text)
+            return text if as_float is None else as_float
     int_kind, as_int = _try_int(text)
     if int_kind == "in_range":
         return as_int
@@ -1258,6 +1254,23 @@ def _coerce_string(value: str) -> Any:
     if as_float is not None:
         return as_float
     return text
+
+
+def _cannot_be_number(text: str) -> bool:
+    """`True`, wenn weder `_try_int` noch `_try_float` den Text annehmen kann.
+
+    Nur eine Abkürzung für Text, Datum und Uhrzeit: zwei gescheiterte
+    Umwandlungen kosten ein Vielfaches dieser Prüfung. Ein führender
+    Buchstabe („inf"/„nan" verwirft `_try_float` ohnehin), ein Doppelpunkt,
+    mehr als ein Trennzeichen oder ein Minus im Inneren ohne Exponent
+    schließen eine Zahl aus. `False` heißt nur „ausprobieren".
+    """
+    return (
+        text[0].isalpha()
+        or ":" in text
+        or text.count(".") + text.count(",") > 1
+        or ("-" in text[1:] and "e" not in text and "E" not in text)
+    )
 
 
 def _try_int(text: str) -> tuple[_IntCoercionKind, int | None]:

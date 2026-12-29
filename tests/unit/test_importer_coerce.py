@@ -188,6 +188,20 @@ _NASTY_CORPUS = [
     "KS01",
     "2026-01-01",
     "12:30",
+    # Grenzfälle der Abkürzung `_cannot_be_number`
+    "31.12.2026",
+    "2026-01-01 12:30:00",
+    "01/02",
+    "1-2",
+    "7-",
+    "1e-",
+    "1,5e-3",
+    "-1.5E+3",
+    "٣,٥",
+    "²",
+    "½",
+    "Ⅷ",
+    "0" * 5000 + "1",  # über Pythons Ziffernlimit für `int()`, `float()` nimmt es an
 ]
 
 

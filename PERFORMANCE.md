@@ -546,6 +546,40 @@ TestNoScanOnUiThread`: 0 Scans auf dem Main-Thread, auf `bbb2d57` 6 bzw. 7). Bei
 kostet das Wählen des Felds einen Scan (Werteliste + Zählung zusammen), jeder Wertwechsel
 danach keinen mehr.
 
+**2026-12-23 – Ansichten nach jeder Aktion und Zell-Umwandlung beim Import:**
+
+Befund: `refresh_views` läuft nach jeder Aktion auf dem UI-Thread. Der AuditTrail sortierte
+dabei über `lessThan` im Proxy (rund 70.000 Python-Rückrufe bei 10.000 Events), und das
+Dashboard renderte alle drei Diagramme neu, auch bei gleichen Daten. Beim Import machte die
+Umwandlung der Zellen den größten Teil aus: jeder Text und jedes Datum lief in zwei
+gescheiterte Umwandlungen (`int`, `float`).
+
+Seitdem sortiert `AuditTrailModel.sort` mit einem Schlüssel je Event, `chart_renderer` merkt
+sich die PNG-Bytes der letzten Diagramme, und `_cannot_be_number` erkennt offensichtlichen Text
+vorab. Reihenfolge (`TestSortingInModel`) und Importwerte (`TestCoerceStringEquivalenceOracle`)
+sind gegen die alten Regeln gepinnt.
+
+Messung (Linux-Container x86_64, Python 3.13.18, offscreen, Projekt mit 20.000 Zeilen,
+60 Stichproben, 10.000 Events; alt und neu abwechselnd in eigenen Prozessen, je zwei Läufe,
+Mediane). Die Zahlen sind nicht mit den Mac-Werten oben vergleichbar:
+
+| UI-Thread | `3946c0e` | danach |
+|-----------|----------:|-------:|
+| Aktualisierung nach einem neuen Event | 926 / 1 208 ms | 134 / 181 ms |
+| Projekt öffnen | 970 / 775 ms | 103 / 143 ms |
+| AuditTrail nach „Datei" sortieren | 1 017 / 840 ms | 25 / 40 ms |
+| AuditTrail nach „Zeitstempel" sortieren | 355 / 225 ms | 20 / 31 ms |
+
+Das erste Öffnen nach dem App-Start dauert weiterhin rund 0,4 s länger, weil es matplotlib lädt.
+
+| Import, 100.000 Zeilen × 8 Spalten (Median aus 4) | `3946c0e` | danach |
+|---------------------------------------------------|----------:|-------:|
+| CSV inkl. Datenbank | 1 796 ms | 960 ms (−47 %) |
+| xlsx inkl. Datenbank | 1 828 ms | 1 508 ms (−18 %) |
+
+Geprüft und verworfen: `pyplot` nicht laden (rund 10 ms), Zeilennummern der Stichproben ohne
+`sqlite3.Row` lesen (rund 12 % erst bei 320.000 gezogenen Zeilen).
+
 **Hinweis zur Mess-Tabelle unten:** Der 1M-Lauf stammt vom Sprint-11-Stand
 (Toolversion `19f18a1`) und liegt damit VOR den Sprint-12.1-Fixes für P-001
 (`setResizeContentsPrecision(100)` → Tabelle-Anzeige) und P-002

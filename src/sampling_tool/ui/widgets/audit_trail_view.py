@@ -18,11 +18,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar, Final
 
 from PyQt6.QtCore import (
-    QAbstractItemModel,
     QAbstractTableModel,
     QModelIndex,
     QSortFilterProxyModel,
@@ -61,6 +61,8 @@ _COLUMNS: Final[tuple[str, ...]] = (
 )
 _FILE_COLUMN: Final[int] = _COLUMNS.index("Datei")
 _ACTION_COLUMN: Final[int] = _COLUMNS.index("Aktion")
+_TIMESTAMP_COLUMN: Final[int] = _COLUMNS.index("Zeitstempel")
+_SIZE_COLUMN: Final[int] = _COLUMNS.index("Größe")
 
 # Spezial-Wert für ComboBoxen, der „kein Filter" bedeutet.
 _FILTER_ALL: Final[str] = "Alle"
@@ -72,7 +74,6 @@ _EVENT_ID_ROLE: Final[int] = int(Qt.ItemDataRole.UserRole) + 1
 _SAMPLE_ID_ROLE: Final[int] = int(Qt.ItemDataRole.UserRole) + 2
 _EVENT_TYPE_ROLE: Final[int] = int(Qt.ItemDataRole.UserRole) + 3
 _USER_ROLE: Final[int] = int(Qt.ItemDataRole.UserRole) + 4
-_TIMESTAMP_ROLE: Final[int] = int(Qt.ItemDataRole.UserRole) + 5
 
 
 def _utc_now() -> datetime:
@@ -87,19 +88,41 @@ def _utc_now() -> datetime:
 
 
 class AuditTrailModel(QAbstractTableModel):
-    """Read-only Model um eine Liste von `AuditEvent`s."""
+    """Read-only Model um eine Liste von `AuditEvent`s.
+
+    Sortiert selbst (`sort`): ein Schlüssel je Event und ein `sorted()` statt
+    eines Python-Rückrufs je Vergleich im `QSortFilterProxyModel` – bei 10.000
+    Events waren das rund 70.000 `lessThan`-Aufrufe je Aktualisierung.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._events: list[AuditEvent] = []
+        # Suchtexte parallel zu `_events`; `None` = noch nicht gebaut.
+        self._haystacks: list[str | None] = []
+        self._sort_state: tuple[int, Qt.SortOrder] | None = None
 
     # ---- Public API -----------------------------------------------------
 
     def set_events(self, events: list[AuditEvent]) -> None:
-        """Tauscht den kompletten Datenbestand aus."""
+        """Tauscht den kompletten Datenbestand aus (aktive Sortierung bleibt)."""
         self.beginResetModel()
         self._events = list(events)
+        if self._sort_state is not None:
+            self._events = [self._events[i] for i in self._sorted_rows(*self._sort_state)]
+        self._haystacks = [None] * len(self._events)
         self.endResetModel()
+
+    def haystack_at(self, row: int) -> str:
+        """Suchtext der Zeile – höchstens einmal je geladenem Event gebaut (P-010).
+
+        Erst bei der ersten Suche: ohne Suchbegriff zahlt eine Aktualisierung
+        die Zeitstempel-Formatierung nicht.
+        """
+        haystack = self._haystacks[row]
+        if haystack is None:
+            haystack = self._haystacks[row] = _build_haystack(self._events[row])
+        return haystack
 
     def event_at(self, row: int) -> AuditEvent | None:
         """Liefert das Event in der gegebenen Zeile (oder None)."""
@@ -112,6 +135,33 @@ class AuditTrailModel(QAbstractTableModel):
         return sorted({e.user_name for e in self._events if e.user_name})
 
     # ---- QAbstractTableModel-Override -----------------------------------
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        """Sortiert die Events stabil: Gleichstände behalten die bisherige Folge."""
+        if not 0 <= column < len(_COLUMNS):
+            return
+        self._sort_state = (column, order)
+        rows = self._sorted_rows(column, order)
+        if all(old == new for new, old in enumerate(rows)):
+            return
+        self.layoutAboutToBeChanged.emit()
+        new_row_of = {old: new for new, old in enumerate(rows)}
+        self._events = [self._events[i] for i in rows]
+        self._haystacks = [self._haystacks[i] for i in rows]
+        # Auswahl und aktuelle Zeile wandern mit ihrem Event mit.
+        before = self.persistentIndexList()
+        after = [self.index(new_row_of[index.row()], index.column()) for index in before]
+        self.changePersistentIndexList(before, after)
+        self.layoutChanged.emit()
+
+    def _sorted_rows(self, column: int, order: Qt.SortOrder) -> list[int]:
+        """Bisherige Zeilennummern in neuer Reihenfolge."""
+        keys = [_sort_key(evt, column) for evt in self._events]
+        return sorted(
+            range(len(keys)),
+            key=keys.__getitem__,
+            reverse=order == Qt.SortOrder.DescendingOrder,
+        )
 
     def rowCount(self, parent: QModelIndex | None = None) -> int:  # noqa: N802
         if parent is not None and parent.isValid():
@@ -155,8 +205,6 @@ class AuditTrailModel(QAbstractTableModel):
             return evt.event_type
         if role == _USER_ROLE:
             return evt.user_name
-        if role == _TIMESTAMP_ROLE:
-            return ensure_utc(evt.timestamp).timestamp() if evt.timestamp else 0.0
         if role == Qt.ItemDataRole.ToolTipRole and col == _FILE_COLUMN:
             # Sprint 87 / E4: die Spalte zeigt nur den (ggf. elidierten)
             # Dateinamen – der volle Pfad sagt auch, wo die Datei liegt.
@@ -169,10 +217,12 @@ class AuditTrailModel(QAbstractTableModel):
 class AuditTrailFilterProxy(QSortFilterProxyModel):
     """Filter nach Aktion, User, Zeitraum + Volltext.
 
-    Sprint 24 / P-010: Der Volltext-Haystack wird pro Event genau einmal beim
-    Event-Load vorberechnet (`_haystack_cache`), nicht mehr pro Row und
-    Tastenanschlag in `filterAcceptsRow` – Volltextsuche bleibt damit auch bei
-    >20k Events flüssig.
+    Sprint 24 / P-010: Der Volltext-Haystack wird pro Event höchstens einmal
+    gebaut (`AuditTrailModel.haystack_at`), nicht pro Row und Tastenanschlag in
+    `filterAcceptsRow` – Volltextsuche bleibt damit auch bei >20k Events flüssig.
+
+    Der Proxy filtert nur. Sortiert wird im Quell-Model (`sort`), die gefilterte
+    Ansicht folgt dessen Reihenfolge.
 
     Sprint 25: Die Volltextsuche ist literales, case-insensitives
     Substring-Matching über `set_search_text` (rohe Nadel, einmal pro
@@ -198,7 +248,6 @@ class AuditTrailFilterProxy(QSortFilterProxyModel):
         self._action_filter: str | None = None
         self._user_filter: str | None = None
         self._range: str = _FILTER_ALL
-        self._haystack_cache: list[str] = []
         self._search_needle: str = ""
         # Injizierte Uhr statt Modul-Global: der Zeitraum-Filter rechnet gegen
         # Kalendergrenzen (Wochen-/Monatsanfang), Tests müssen diese Grenzen
@@ -226,29 +275,11 @@ class AuditTrailFilterProxy(QSortFilterProxyModel):
 
     # ---- Qt-Override ----------------------------------------------------
 
-    def setSourceModel(  # noqa: N802
-        self,
-        sourceModel: QAbstractItemModel | None,  # noqa: N803
-    ) -> None:
-        """Verkabelt den Haystack-Cache-Rebuild mit jedem Modell-Reset (P-010).
-
-        Die Connection passiert VOR ``super().setSourceModel()``: Qt ruft Slots
-        in Connection-Reihenfolge auf, der Cache ist damit bereits frisch, wenn
-        der Proxy nach einem ``modelReset`` (= ``set_events``) intern neu
-        filtert.
-        """
-        if sourceModel is self.sourceModel():
-            # Qt early-returnt bei unverändertem Model – ein Disconnect+
-            # Reconnect würde den Rebuild-Slot ans Ende der Connection-Liste
-            # schieben (hinter Qts internen Reset-Handler → staler Cache).
-            return
-        old = self.sourceModel()
-        if isinstance(old, AuditTrailModel):
-            old.modelReset.disconnect(self._rebuild_haystack_cache)
-        if isinstance(sourceModel, AuditTrailModel):
-            sourceModel.modelReset.connect(self._rebuild_haystack_cache)
-        super().setSourceModel(sourceModel)
-        self._rebuild_haystack_cache()
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        """Reicht die Sortierung an das Quell-Model weiter (siehe dort)."""
+        model = self.sourceModel()
+        if model is not None:
+            model.sort(column, order)
 
     def filterAcceptsRow(  # noqa: N802
         self,
@@ -273,49 +304,7 @@ class AuditTrailFilterProxy(QSortFilterProxyModel):
         if not _in_range(evt.timestamp, self._range, self._now_provider):
             return False
 
-        if self._search_needle:
-            if 0 <= source_row < len(self._haystack_cache):
-                haystack = self._haystack_cache[source_row]
-            else:
-                # Defensiv (Race bei Modell-Reset): Inline-Aufbau statt Crash.
-                haystack = _build_haystack(evt)
-            if self._search_needle not in haystack:
-                return False
-
-        return True
-
-    # ---- Intern ----------------------------------------------------------
-
-    def _rebuild_haystack_cache(self) -> None:
-        """Berechnet den Volltext-Haystack einmal pro Event vor (P-010)."""
-        model = self.sourceModel()
-        if not isinstance(model, AuditTrailModel):
-            self._haystack_cache = []
-            return
-        self._haystack_cache = [
-            _build_haystack(evt) if (evt := model.event_at(row)) is not None else ""
-            for row in range(model.rowCount())
-        ]
-
-    def lessThan(  # noqa: N802
-        self,
-        left: QModelIndex,
-        right: QModelIndex,
-    ) -> bool:
-        """Sortierung nutzt typisierte Roles für korrekte Reihenfolge."""
-        model = self.sourceModel()
-        if model is None:
-            return False
-        column = left.column()
-        if column == 0:
-            lt = model.data(left, _TIMESTAMP_ROLE) or 0.0
-            rt = model.data(right, _TIMESTAMP_ROLE) or 0.0
-            return bool(lt < rt)
-        if column == 4:
-            return _to_int(model.data(left, Qt.ItemDataRole.DisplayRole)) < _to_int(
-                model.data(right, Qt.ItemDataRole.DisplayRole)
-            )
-        return super().lessThan(left, right)
+        return not self._search_needle or self._search_needle in model.haystack_at(source_row)
 
 
 class AuditTrailView(QWidget):
@@ -420,6 +409,9 @@ class AuditTrailView(QWidget):
         if h_header is not None:
             h_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
             h_header.setStretchLastSection(True)
+            # Wie in der Datentabelle: 100 Zeilen reichen zum Messen der
+            # Zeitstempel-Breite (alle gleich lang), Qts Default sind 1000.
+            h_header.setResizeContentsPrecision(100)
         self._table.doubleClicked.connect(self._on_double_click)
         self._stack.addWidget(self._table)
 
@@ -586,9 +578,22 @@ def _format_cell(evt: AuditEvent, col: int) -> str:
 
 def _format_file(evt: AuditEvent) -> str:
     path = evt.export_file or evt.import_file
-    if not path:
-        return "—"
+    return _file_name(path) if path else "—"
+
+
+@lru_cache(maxsize=16_384)
+def _file_name(path: str) -> str:
+    """Dateiname ohne Ordner – gemerkt, weil jede Aktualisierung alle Events neu lädt."""
     return Path(path).name
+
+
+def _sort_key(evt: AuditEvent, column: int) -> Any:
+    """Vergleichswert je Spalte: Zeit und Größe als Zahl, sonst der Anzeigetext."""
+    if column == _TIMESTAMP_COLUMN:
+        return ensure_utc(evt.timestamp).timestamp() if evt.timestamp else 0.0
+    if column == _SIZE_COLUMN:
+        return evt.sample_size if evt.sample_size is not None else -1
+    return _format_cell(evt, column)
 
 
 def _build_haystack(evt: AuditEvent) -> str:
@@ -635,16 +640,6 @@ def _in_range(
         start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         return when >= start
     return True
-
-
-def _to_int(value: Any) -> int:
-    """Tolerante Konversion für Sortierung von "Größe"-Strings."""
-    if value in (None, "—", ""):
-        return -1
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return -1
 
 
 __all__ = [

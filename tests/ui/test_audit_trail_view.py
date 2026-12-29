@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
 import pytest
-from PyQt6.QtCore import QModelIndex, Qt
+from PyQt6.QtCore import QModelIndex, QSortFilterProxyModel, Qt
 from pytestqt.qtbot import QtBot
 
 from sampling_tool.core.formatting import format_optional_timestamp
@@ -461,7 +462,7 @@ class TestAuditTrailFilterProxyExtras:
         )
         proxy = view.proxy()
         proxy.sort(4, Qt.SortOrder.AscendingOrder)
-        # „—" ist -1 in _to_int → kommt zuerst.
+        # „—" zählt als -1 → kommt zuerst.
         first_size = proxy.data(proxy.index(0, 4), Qt.ItemDataRole.DisplayRole)
         assert first_size == "—"
 
@@ -759,20 +760,11 @@ def _synthetic_events(count: int) -> list[AuditEvent]:
 
 
 class TestAuditTrailFilterHaystackCache:
-    """Sprint 24 / P-010: Haystack einmal pro set_events, nicht pro Tastenanschlag."""
+    """P-010: Haystack höchstens einmal pro Event und Laden, nicht pro Tastenanschlag."""
 
-    def test_haystack_built_once_on_set_events(self, view: AuditTrailView) -> None:
-        view.set_events(_synthetic_events(100))
-        assert len(view.proxy()._haystack_cache) == 100
-
-    def test_set_events_replaces_stale_cache(self, view: AuditTrailView) -> None:
-        view.set_events(_synthetic_events(100))
-        view.set_events(_synthetic_events(7))
-        assert len(view.proxy()._haystack_cache) == 7
-
-    def test_filter_uses_cache_not_per_keystroke_rebuild(
-        self, view: AuditTrailView, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @pytest.fixture
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[AuditEvent]:
+        """Protokolliert jeden Haystack-Aufbau."""
         calls: list[AuditEvent] = []
         original = audit_trail_view._build_haystack
 
@@ -781,16 +773,40 @@ class TestAuditTrailFilterHaystackCache:
             return original(evt)
 
         monkeypatch.setattr(audit_trail_view, "_build_haystack", counting)
+        return calls
 
+    def test_no_haystack_without_search(
+        self, view: AuditTrailView, built: list[AuditEvent]
+    ) -> None:
         view.set_events(_synthetic_events(100))
-        assert len(calls) == 100  # genau einmal pro Event beim set_events
+        assert built == []
 
+    def test_filter_uses_cache_not_per_keystroke_rebuild(
+        self, view: AuditTrailView, built: list[AuditEvent]
+    ) -> None:
+        view.set_events(_synthetic_events(100))
         proxy = view.proxy()
         for keystroke in ("a", "an", "ann", "anna"):
             proxy.set_search_text(keystroke)  # Re-Filter über alle 100 Rows
         for row in range(10):
             proxy.filterAcceptsRow(row, QModelIndex())
-        assert len(calls) == 100  # 0 zusätzliche Builds beim Filtern
+        assert len(built) == 100  # genau einmal pro Event
+
+    def test_sorting_keeps_haystacks_with_their_event(
+        self, view: AuditTrailView, built: list[AuditEvent]
+    ) -> None:
+        events = _synthetic_events(60)
+        view.set_events(events)
+        proxy = view.proxy()
+        proxy.set_search_text("anna")
+        before = _visible_event_ids(view)
+        for column in range(8):
+            proxy.sort(column, Qt.SortOrder.AscendingOrder)
+            assert _visible_event_ids(view) == before
+            proxy.set_search_text("bob")
+            proxy.set_search_text("anna")
+            assert _visible_event_ids(view) == before
+        assert len(built) == 60
 
     def test_filter_results_identical_to_pre_cache_implementation(
         self, view: AuditTrailView
@@ -836,15 +852,96 @@ class TestAuditTrailFilterHaystackCache:
         view.set_events([_make_event(event_id=3, user="bob"), _make_event(event_id=4, user="bob")])
         assert _visible_event_ids(view) == []
 
-    def test_out_of_range_row_falls_back_to_inline_build(self, view: AuditTrailView) -> None:
-        """Race bei Modell-Reset: leerer/zu kurzer Cache darf nicht crashen."""
-        view.set_events(_synthetic_events(5))
-        proxy = view.proxy()
-        proxy.set_search_text("anna")
-        proxy._haystack_cache = []  # Race simulieren: Cache leer trotz gefülltem Model
-        accepted = [proxy.filterAcceptsRow(row, QModelIndex()) for row in range(5)]
-        # users-Zyklus in _synthetic_events: Event 5 hat user "Anna", alle anderen nicht.
-        assert accepted == [False, False, False, False, True]
+
+class _QtSortedProxy(QSortFilterProxyModel):
+    """Eigenständige Kopie der früheren Sortierung über `lessThan` (Orakel)."""
+
+    def lessThan(self, left: QModelIndex, right: QModelIndex) -> bool:
+        model = self.sourceModel()
+        assert isinstance(model, AuditTrailModel)
+        if left.column() == 0:
+            older, newer = model.event_at(left.row()), model.event_at(right.row())
+            assert older is not None
+            assert newer is not None
+            return older.timestamp < newer.timestamp
+        if left.column() == 4:
+            a, b = (str(model.data(index)) for index in (left, right))
+            return (-1 if a == "—" else int(a)) < (-1 if b == "—" else int(b))
+        return super().lessThan(left, right)
+
+
+class TestSortingInModel:
+    """Das Model sortiert selbst – Reihenfolge wie vorher über `lessThan`."""
+
+    @staticmethod
+    def _events() -> list[AuditEvent]:
+        return [
+            replace(
+                evt,
+                sample_id=None if i % 4 == 0 else i % 13,
+                sample_size=None if i % 5 == 0 else (i * 37) % 120,
+                sample_percent=None if i % 3 == 0 else (i % 7) * 1.5,
+                seed=None if i % 6 == 0 else (i * 7919) % 50,
+            )
+            for i, evt in enumerate(_synthetic_events(150))
+        ]
+
+    def test_order_matches_previous_proxy_sort(self, view: AuditTrailView) -> None:
+        """Alle Spalten, beide Richtungen, nacheinander – samt Gleichständen."""
+        events = self._events()
+        view.set_events(events)
+        oracle_model = AuditTrailModel()
+        oracle_model.set_events(events)
+        oracle = _QtSortedProxy()
+        oracle.setSourceModel(oracle_model)
+        oracle.sort(0, Qt.SortOrder.DescendingOrder)  # Grundsortierung der Ansicht
+
+        for column in range(8):
+            for order in (Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder):
+                view.table().sortByColumn(column, order)
+                oracle.sort(column, order)
+                assert _event_ids_in_order(view.proxy()) == _event_ids_in_order(oracle), (
+                    column,
+                    order,
+                )
+
+    def test_selection_follows_its_event(self, view: AuditTrailView) -> None:
+        view.set_events(self._events())
+        view.table().selectRow(3)
+        selected = view.table().currentIndex().data(audit_trail_view._EVENT_ID_ROLE)
+
+        view.table().sortByColumn(2, Qt.SortOrder.AscendingOrder)
+
+        assert view.table().currentIndex().data(audit_trail_view._EVENT_ID_ROLE) == selected
+
+    def test_filter_removed_after_sorting_keeps_the_order(self, view: AuditTrailView) -> None:
+        view.set_events(self._events())
+        view.table().sortByColumn(4, Qt.SortOrder.AscendingOrder)
+        expected = _event_ids_in_order(view.proxy())
+        view.proxy().set_search_text("anna")
+        view.proxy().set_search_text("")
+        assert _event_ids_in_order(view.proxy()) == expected
+
+    def test_reload_shows_newest_first_again(self, view: AuditTrailView) -> None:
+        events = self._events()
+        view.set_events(events)
+        newest_first = _event_ids_in_order(view.proxy())
+        view.table().sortByColumn(7, Qt.SortOrder.AscendingOrder)
+        view.set_events(events)
+        stamps = [
+            evt.timestamp
+            for i in range(len(events))
+            if (evt := view.model().event_at(i)) is not None
+        ]
+        assert stamps == sorted(stamps, reverse=True)
+        assert sorted(_event_ids_in_order(view.proxy())) == sorted(newest_first)
+
+
+def _event_ids_in_order(proxy: QSortFilterProxyModel) -> list[int]:
+    return [
+        int(proxy.index(row, 0).data(audit_trail_view._EVENT_ID_ROLE))
+        for row in range(proxy.rowCount())
+    ]
 
 
 class TestAuditSearchSpecialChars:
