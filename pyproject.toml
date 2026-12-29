@@ -80,8 +80,8 @@ dev = [
     "types-PyYAML>=6.0",
     # Sprint 101: die App parst keine PDFs mehr (eigenes Briefpapier entfällt);
     # die Tests lesen damit Text, Positionen und Bilder der erzeugten PDFs.
-    # Floor wie bisher auf der GHSA-jm82-fx9c-mx94-Fix-Version.
-    "pypdf>=6.15.0",
+    # Floor auf der Fix-Version von CVE-2026-150312.
+    "pypdf>=7.2.0",
 ]
 build = [
     "pyinstaller>=6.10",
